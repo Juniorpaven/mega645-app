@@ -27,6 +27,8 @@ const CFG = {
     BALANCED: 'Cân bằng đầu 4 / đuôi 3-8 (15 vé)',
     WHEEL: 'Bao 10 số khuôn 10 vé',
     REVERSE_WHEEL_8: 'Bao ngược 8 số (4 vé)',
+    AVOID_POPULAR: 'Tránh số phổ biến (10 vé) — chỉ giảm khả năng chia Jackpot',
+    EXP_TREND_DOWN: 'THỬ NGHIỆM: xu hướng giảm 10/50 kỳ (10 vé)',
     RANDOM_10: 'ĐỐI CHỨNG: ngẫu nhiên (10 vé)',
     LEGACY_30: 'Log cũ trước khi nâng cấp (30 vé)',
   },

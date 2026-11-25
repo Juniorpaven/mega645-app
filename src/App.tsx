@@ -166,10 +166,7 @@ const Mega645AnalyzerV10 = () => {
   const prevFrequency = analysis.prevFrequency;
   const selectedPool = analysis.pool;
   const calculateTicketHealth = analysis.health;
-  const generatedMatrix = analysis.strategies.WHEEL;
-  const balancedMatrix = analysis.strategies.BALANCED;
-  const reverseWheelMatrix = analysis.strategies.REVERSE_WHEEL_8;
-  const combinatorialMatrix = analysis.strategies.COMBINATORIAL_10;
+  const activeMatrix = analysis.strategies[strategyMode];
 
   const latestResultStats = useMemo(
     () => (processedData.length > 0 ? calculateTicketHealth(processedData[0].numbers) : null),
@@ -312,14 +309,6 @@ const Mega645AnalyzerV10 = () => {
 
   // --- HANDLERS ---
   const handleLock = () => {
-    const activeMatrix =
-      strategyMode === 'COMBINATORIAL_10'
-        ? combinatorialMatrix
-        : strategyMode === 'REVERSE_WHEEL_8'
-        ? reverseWheelMatrix
-        : strategyMode === 'WHEEL'
-        ? generatedMatrix
-        : balancedMatrix;
     setLockedMatrix(activeMatrix);
     setCurrentDay(1);
   };
@@ -739,7 +728,7 @@ const Mega645AnalyzerV10 = () => {
               </div>
 
               {/* STRATEGY TOGGLE */}
-              <div className="flex bg-slate-900 border-b border-slate-800 p-1 gap-1">
+              <div className="flex flex-wrap bg-slate-900 border-b border-slate-800 p-1 gap-1">
                 <button
                   onClick={() => setStrategyMode('WHEEL')}
                   className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all ${strategyMode === 'WHEEL' ? 'bg-amber-600 text-white shadow' : 'text-slate-500 hover:text-slate-300'}`}
@@ -770,6 +759,20 @@ const Mega645AnalyzerV10 = () => {
                 >
                   <Zap className="w-3 h-3" /> 10 Quy Luật (30 Vé)
                 </button>
+                <button
+                  onClick={() => setStrategyMode('AVOID_POPULAR')}
+                  className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all ${strategyMode === 'AVOID_POPULAR' ? 'bg-sky-600 text-white shadow ring-1 ring-sky-400' : 'text-slate-500 hover:text-slate-300'}`}
+                  title="Không tăng xác suất trúng. Chỉ giúp ít bị chia Jackpot nếu trúng: tránh ngày sinh, số may mắn, dãy liền kề."
+                >
+                  Tránh Số Phổ Biến
+                </button>
+                <button
+                  onClick={() => setStrategyMode('EXP_TREND_DOWN')}
+                  className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all ${strategyMode === 'EXP_TREND_DOWN' ? 'bg-slate-600 text-white shadow ring-1 ring-slate-400' : 'text-slate-500 hover:text-slate-300'}`}
+                  title="THỬ NGHIỆM: backtest 8 năm không khác ngẫu nhiên. Sheet sẽ so với nhóm đối chứng."
+                >
+                  Thử Nghiệm
+                </button>
               </div>
 
               <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin scrollbar-thumb-slate-700 relative">
@@ -780,14 +783,7 @@ const Mega645AnalyzerV10 = () => {
                 )}
                 
                 <div className="relative z-10 space-y-3">
-                  {(strategyMode === 'COMBINATORIAL_10'
-                    ? combinatorialMatrix
-                    : strategyMode === 'REVERSE_WHEEL_8'
-                    ? reverseWheelMatrix
-                    : strategyMode === 'WHEEL'
-                    ? generatedMatrix
-                    : balancedMatrix
-                  ).map((stats, idx) => (
+                  {activeMatrix.map((stats, idx) => (
                     <TicketRowV10
                       key={idx}
                       stats={stats}

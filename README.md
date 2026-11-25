@@ -33,7 +33,11 @@ Các chiến lược được ghi vào sheet:
 | `BALANCED` | Cân bằng, 15 vé |
 | `WHEEL` | Bao 10 số, 10 vé |
 | `REVERSE_WHEEL_8` | Bao ngược 8 số, 4 vé |
+| `AVOID_POPULAR` | Tránh số phổ biến, 10 vé. **Không tăng xác suất trúng**, chỉ giảm khả năng phải chia Jackpot |
+| `EXP_TREND_DOWN` | Thử nghiệm: xu hướng giảm 10/50 kỳ, 10 vé. Backtest 8 năm không khác ngẫu nhiên, chỉ để theo dõi so với nhóm đối chứng |
 | `RANDOM_10` | Đối chứng ngẫu nhiên, 10 vé |
+
+> Các số 11, 22, 33, 44 bị loại khỏi mọi bộ vé (`EXCLUDED_NUMBERS` trong `src/strategies.ts`), nhưng vẫn được tính trong thống kê tần suất.
 
 ## Chạy ở máy
 

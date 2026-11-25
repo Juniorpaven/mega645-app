@@ -82,7 +82,7 @@ describe('analyze', () => {
   });
 
   it('mọi chiến lược đều sinh vé hợp lệ, không trùng lặp', () => {
-    const expected = { WHEEL: 10, BALANCED: 15, REVERSE_WHEEL_8: 4, COMBINATORIAL_10: 30, RANDOM_10: 10 };
+    const expected = { WHEEL: 10, BALANCED: 15, REVERSE_WHEEL_8: 4, COMBINATORIAL_10: 30, AVOID_POPULAR: 10, EXP_TREND_DOWN: 10, RANDOM_10: 10 };
     for (const [id, count] of Object.entries(expected)) {
       const tickets = result.strategies[id as keyof typeof expected].map(t => t.numbers);
       expect(tickets, id).toHaveLength(count);
@@ -113,6 +113,17 @@ describe('analyze', () => {
   it('dữ liệu mới => bộ vé ngẫu nhiên thay đổi', () => {
     const next = analyze(['2026-11-20 01 02 03 04 05 06', ...LINES]);
     expect(next.strategies.RANDOM_10).not.toEqual(result.strategies.RANDOM_10);
+  });
+
+  it('Tránh số phổ biến: ít số ≤31 hơn nhóm ngẫu nhiên, không có dãy liền kề', () => {
+    const avg = (ts: { numbers: number[] }[]) => ts.reduce((s, t) => s + t.numbers.filter(n => n <= 31).length, 0) / ts.length;
+    expect(avg(result.strategies.AVOID_POPULAR)).toBeLessThan(avg(result.strategies.RANDOM_10));
+    const consecutive = result.strategies.AVOID_POPULAR.filter(t => t.consecutive).length;
+    expect(consecutive).toBeLessThanOrEqual(2);
+  });
+
+  it('Thử nghiệm xu hướng giảm cần ≥ 20 kỳ', () => {
+    expect(analyze(LINES.slice(0, 15)).strategies.EXP_TREND_DOWN).toEqual([]);
   });
 
   it('dữ liệu rỗng không lỗi', () => {
