@@ -13,6 +13,11 @@ export const TOTAL_NUMBERS = 45;
 export const ANALYSIS_WINDOW = 30;
 export const DOUBLE_NUMBERS = [11, 22, 33, 44];
 
+/** Các số bị loại khỏi MỌI bộ vé do app sinh ra (vẫn được tính trong thống kê tần suất). */
+export const EXCLUDED_NUMBERS: readonly number[] = DOUBLE_NUMBERS;
+export const isAllowed = (n: number) => !EXCLUDED_NUMBERS.includes(n);
+export const ticketIsAllowed = (nums: number[]) => nums.every(isAllowed);
+
 export type StrategyId = 'WHEEL' | 'BALANCED' | 'REVERSE_WHEEL_8' | 'COMBINATORIAL_10' | 'RANDOM_10';
 
 export const STRATEGY_LABELS: Record<StrategyId, string> = {
@@ -127,7 +132,7 @@ const sortByFrequency = (freq: Record<number, number>) =>
 
 /** Rổ 10 số: 4 HOT, 4 WARM (giữa bảng), 2 COLD */
 export const selectPool = (freq: Record<number, number>): PoolItem[] => {
-  const arr = sortByFrequency(freq);
+  const arr = sortByFrequency(freq).filter(i => isAllowed(i.num));
   if (arr.length === 0) return [];
   const hot = arr.slice(0, 4).map(i => i.num);
   const midStart = Math.max(0, Math.floor(arr.length / 2) - 2);
@@ -202,7 +207,7 @@ export const wheelStrategy = (pool: PoolItem[], health: HealthFn): TicketStats[]
 // CHIẾN LƯỢC 2: Cân bằng (đầu 4 + đuôi 3/8 + cặp liền kề + số nhỏ)
 // ---------------------------------------------------------------------------
 const isBalancedValid = (nums: number[]) => {
-  if (new Set(nums).size !== 6) return false;
+  if (new Set(nums).size !== 6 || !ticketIsAllowed(nums)) return false;
   const sum = nums.reduce((a, b) => a + b, 0);
   if (sum < 130 || sum > 170) return false;
   const evens = nums.filter(n => n % 2 === 0).length;
@@ -226,9 +231,9 @@ const isBalancedValid = (nums: number[]) => {
 export const balancedStrategy = (health: HealthFn, rng: Rng, count = 15): TicketStats[] => {
   const HEAD_4_POOL = [41, 42, 43, 45];
   const TAIL_3_8_PRIORITY = [28, 23, 13, 18];
-  const TAIL_3_8_POOL = [3, 13, 23, 33, 8, 18, 28, 38];
+  const TAIL_3_8_POOL = [3, 13, 23, 8, 18, 28, 38];
   const FILLERS_PRIORITY = [2, 9, 10, 14, 17];
-  const FILLERS_POOL = Array.from({ length: 19 }, (_, i) => i + 1);
+  const FILLERS_POOL = Array.from({ length: 19 }, (_, i) => i + 1).filter(isAllowed);
 
   const results: TicketStats[] = [];
   const seen = new Set<string>();
@@ -252,7 +257,7 @@ export const balancedStrategy = (health: HealthFn, rng: Rng, count = 15): Ticket
     const hasAdj = current.some((n, i) => i > 0 && n === current[i - 1] + 1);
     if (!hasAdj) {
       const base = pick(current, rng);
-      const opts = [base + 1, base - 1].filter(n => n >= 1 && n <= 45 && !current.includes(n));
+      const opts = [base + 1, base - 1].filter(n => n >= 1 && n <= 45 && isAllowed(n) && !current.includes(n));
       if (opts.length > 0) current.push(pick(opts, rng));
     }
 
@@ -285,7 +290,7 @@ export const reverseWheel8Strategy = (
 ): TicketStats[] => {
   if (pool.length < 5) return [];
   const arr = sortByFrequency(freq);
-  const medianPool = arr.slice(22).map(f => f.num); // loại 22 số nóng nhất
+  const medianPool = arr.slice(22).map(f => f.num).filter(isAllowed); // loại 22 số nóng nhất
 
   const byFreq = [...pool].sort((a, b) => b.count - a.count);
   const A = byFreq[0].num;
@@ -293,8 +298,10 @@ export const reverseWheel8Strategy = (
 
   const derived = new Set<number>();
   [byFreq[2].num, byFreq[3].num, byFreq[4].num].forEach(x => {
-    derived.add(x - 1 < 1 ? 45 : x - 1);
-    derived.add(x + 1 > 45 ? 1 : x + 1);
+    const down = x - 1 < 1 ? 45 : x - 1;
+    const up = x + 1 > 45 ? 1 : x + 1;
+    if (isAllowed(down)) derived.add(down);
+    if (isAllowed(up)) derived.add(up);
   });
 
   const six: number[] = [];
@@ -304,7 +311,7 @@ export const reverseWheel8Strategy = (
   const candidates = shuffle(medianPool.filter(n => n !== A && n !== B && !six.includes(n)), rng);
   while (six.length < 6 && candidates.length > 0) six.push(candidates.shift()!);
   for (let fb = 1; six.length < 6 && fb <= 45; fb++) {
-    if (!six.includes(fb) && fb !== A && fb !== B) six.push(fb);
+    if (isAllowed(fb) && !six.includes(fb) && fb !== A && fb !== B) six.push(fb);
   }
 
   six.sort((a, b) => a - b);
@@ -341,7 +348,7 @@ export const combinatorial10Strategy = (
     ...lastDraw.slice(0, 2),
     ...strat.hot,
     ...strat.warm,
-  ])).slice(0, 15).sort((a, b) => a - b);
+  ])).filter(isAllowed).slice(0, 15).sort((a, b) => a - b);
 
   return generateAbbreviatedWheel(poolK, targetTickets, lastDraw, strat).map(t => health(t.numbers));
 };
@@ -350,7 +357,7 @@ export const combinatorial10Strategy = (
 // NHÓM ĐỐI CHỨNG: vé ngẫu nhiên thuần tuý — để so sánh công bằng hiệu quả các chiến lược
 // ---------------------------------------------------------------------------
 export const randomControlStrategy = (health: HealthFn, rng: Rng, count = 10): TicketStats[] => {
-  const all = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1);
+  const all = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1).filter(isAllowed);
   const out: TicketStats[] = [];
   const seen = new Set<string>();
   while (out.length < count) {

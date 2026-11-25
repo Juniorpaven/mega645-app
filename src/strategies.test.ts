@@ -6,6 +6,7 @@ import {
   parseDrawLine,
   poolHistoryOf,
   selectPool,
+  EXCLUDED_NUMBERS,
   frequencyOf,
   parseDraws,
 } from './strategies';
@@ -87,6 +88,20 @@ describe('analyze', () => {
       expect(tickets, id).toHaveLength(count);
       tickets.forEach(t => expect(isValidTicket(t), `${id}: ${t}`).toBe(true));
       expect(new Set(tickets.map(t => t.join('-'))).size, id).toBe(count);
+    }
+  });
+
+  it('không vé nào chứa 11, 22, 33, 44', () => {
+    expect(EXCLUDED_NUMBERS).toEqual([11, 22, 33, 44]);
+    // thử nhiều bộ dữ liệu khác nhau để các nhánh ngẫu nhiên đều được chạy
+    for (let shift = 0; shift < 8; shift++) {
+      const r = analyze(LINES.slice(shift));
+      for (const [id, tickets] of Object.entries(r.strategies)) {
+        tickets.forEach(t => {
+          EXCLUDED_NUMBERS.forEach(n => expect(t.numbers.includes(n), `${id}: ${t.numbers}`).toBe(false));
+        });
+      }
+      r.pool.forEach(p => expect(EXCLUDED_NUMBERS.includes(p.num)).toBe(false));
     }
   });
 
