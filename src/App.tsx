@@ -79,8 +79,8 @@ const Mega645AnalyzerV10 = () => {
   // --- NGUỒN DỮ LIỆU DUY NHẤT: Google Sheets (DATA_MEGA) ---
   // localStorage chỉ là cache để mở app nhanh/offline. Firestore KHÔNG còn lưu rawData
   // (tránh việc 3 nguồn ghi đè lẫn nhau).
-  const refreshData = useCallback(async () => {
-    setRefreshing(true);
+  // Tải dữ liệu: KHÔNG đặt state đồng bộ trước lệnh await đầu tiên (để dùng được trong useEffect).
+  const loadDraws = useCallback(async () => {
     try {
       const draws = await fetchDraws(60);
       if (draws.length > 0) {
@@ -93,24 +93,29 @@ const Mega645AnalyzerV10 = () => {
     } catch (err) {
       console.warn('Không tải được Google Sheets:', err);
       setLoadError(true);
-    } finally {
-      setRefreshing(false);
     }
   }, []);
+
+  // Nút "Làm mới" / "Thử lại": hiện trạng thái đang tải
+  const refreshData = useCallback(() => {
+    setRefreshing(true);
+    loadDraws().finally(() => setRefreshing(false));
+  }, [loadDraws]);
 
   // Tự cập nhật kết quả: khi mở web, mỗi 5 phút, và mỗi khi quay lại tab.
   // Có kỳ mới => rawData đổi => toàn bộ chiến lược tự sinh lại (useMemo). Dự đoán được ghi lên Sheets
   // bởi job định kỳ trên GitHub Actions (tools/predict.ts), không còn phụ thuộc việc có ai mở web.
   useEffect(() => {
-    refreshData();
-    const timer = setInterval(refreshData, REFRESH_MS);
-    const onVisible = () => { if (document.visibilityState === 'visible') refreshData(); };
+    const first = setTimeout(loadDraws, 0); // tải ngay khi mở (hoãn sang lượt sau để không đặt state đồng bộ trong effect)
+    const timer = setInterval(loadDraws, REFRESH_MS);
+    const onVisible = () => { if (document.visibilityState === 'visible') loadDraws(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      clearTimeout(first);
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [refreshData]);
+  }, [loadDraws]);
 
   const openReport = () => {
     setShowReport(true);
