@@ -1,0 +1,24 @@
+# Dependabot: tự mở PR cập nhật thư viện và GitHub Actions mỗi tuần.
+# (Cảnh báo bảo mật và "security updates" bật riêng trong Settings → Code security.)
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Ho_Chi_Minh
+    open-pull-requests-limit: 5
+    groups:
+      # gộp các bản cập nhật nhỏ/vá lỗi vào 1 PR để đỡ nhiễu
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Ho_Chi_Minh
+    open-pull-requests-limit: 3
