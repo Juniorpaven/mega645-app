@@ -15,11 +15,13 @@ import {
 } from './strategies';
 import { fetchDraws, addDrawResult, fetchSummary, type SummaryRow } from './sheetsApi';
 import { FrequencyHeatmap, HealthBadge, TicketRowV10, LineItem } from './components';
+import { parseRemote, reconcile, type SyncState } from './syncState';
 
 // --- KHOÁ LƯU TRỮ CỤC BỘ ---
 const LS_RAW = 'mega645_rawData';
 const LS_DAY = 'mega645_currentDay';
 const LS_LOCKED = 'mega645_lockedMatrix';
+const LS_SYNC_AT = 'mega645_syncedAt'; // mốc thời gian lần đổi vé khoá/ngày gần nhất trên máy này
 
 const STATE_DOC = doc(db, 'mega645', 'data');
 
@@ -73,8 +75,14 @@ const Mega645AnalyzerV10 = () => {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumberRef = useRef<HTMLDivElement>(null);
-  // Giá trị cuối cùng đã đồng bộ với Firestore — tránh ghi lại chính dữ liệu vừa nhận về
-  const lastRemoteStateRef = useRef<string>('');
+  // "Trạng thái gốc" (JSON của ngày + vé khoá) đã biết là khớp với máy chủ / đã xử lý — để biết khi nào là thao tác mới của người dùng
+  const baselineRef = useRef<string>(
+    JSON.stringify({ currentDay: parseInt(safeGet(LS_DAY) || '1', 10) || 1, lockedMatrix: (() => { try { const s = safeGet(LS_LOCKED); return s ? JSON.parse(s) : null; } catch { return null; } })() }),
+  );
+  const updatedAtRef = useRef<number>(Number(safeGet(LS_SYNC_AT)) || 0);
+  // Chỉ được ghi lên Firestore SAU khi đã nhận và đối chiếu bản trên máy chủ (tránh máy trống ghi đè mất vé)
+  const syncReadyRef = useRef(false);
+  const localStateRef = useRef<{ currentDay: number; lockedMatrix: TicketStats[] | null }>({ currentDay, lockedMatrix });
 
   // --- NGUỒN DỮ LIỆU DUY NHẤT: Google Sheets (DATA_MEGA) ---
   // localStorage chỉ là cache để mở app nhanh/offline. Firestore KHÔNG còn lưu rawData
@@ -128,20 +136,41 @@ const Mega645AnalyzerV10 = () => {
     return () => clearTimeout(timer);
   }, [rawData]);
 
-  // --- FIRESTORE: chỉ đồng bộ trạng thái "nuôi vé" (lockedMatrix, currentDay) giữa các thiết bị ---
+  // --- FIRESTORE: đồng bộ trạng thái "nuôi vé" (lockedMatrix, currentDay) giữa các thiết bị ---
+  // Quy tắc an toàn: (1) không ghi gì lên máy chủ trước khi nhận bản hiện có và đối chiếu (reconcile);
+  // (2) mọi thay đổi do người dùng có mốc thời gian để bên mới hơn thắng; (3) "có vé" thắng "trống" khi hoà.
+  useEffect(() => {
+    localStateRef.current = { currentDay, lockedMatrix };
+  }, [currentDay, lockedMatrix]);
+
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;
     let cancelled = false;
     authReady.then(() => {
       if (cancelled) return;
       unsubscribe = onSnapshot(STATE_DOC, snap => {
-      if (!snap.exists()) return;
-      const data = snap.data();
-      const remoteDay = typeof data.currentDay === 'number' ? data.currentDay : 1;
-      const remoteLocked = (data.lockedMatrix ?? null) as TicketStats[] | null;
-      lastRemoteStateRef.current = JSON.stringify({ currentDay: remoteDay, lockedMatrix: remoteLocked });
-      setCurrentDay(prev => (prev !== remoteDay ? remoteDay : prev));
-      setLockedMatrix(prev => (JSON.stringify(prev) !== JSON.stringify(remoteLocked) ? remoteLocked : prev));
+        if (snap.metadata.hasPendingWrites) return; // phản hồi tức thời từ chính thao tác ghi của máy này
+        if (!syncReadyRef.current && snap.metadata.fromCache) return; // chưa đọc được máy chủ thật (đang offline): chưa đối chiếu, không ghi
+        const local: SyncState = { ...localStateRef.current, updatedAt: updatedAtRef.current };
+        const remote = snap.exists() ? parseRemote(snap.data()) : null;
+
+        if (!syncReadyRef.current && reconcile(local, remote) === 'local') {
+          // Lần đối chiếu đầu: máy này mới hơn (hoặc còn vé mà máy chủ đã trống) => đẩy lên, KHÔNG xoá ngược
+          syncReadyRef.current = true;
+          baselineRef.current = JSON.stringify({ currentDay: local.currentDay, lockedMatrix: local.lockedMatrix });
+          setDoc(STATE_DOC, { currentDay: local.currentDay, lockedMatrix: local.lockedMatrix, lockedUpdatedAt: local.updatedAt }, { merge: true })
+            .catch(err => console.error('Firebase save error:', err));
+          return;
+        }
+        if (!remote) return;
+
+        // Áp bản từ máy chủ
+        syncReadyRef.current = true;
+        updatedAtRef.current = remote.updatedAt;
+        safeSet(LS_SYNC_AT, String(remote.updatedAt));
+        baselineRef.current = JSON.stringify({ currentDay: remote.currentDay, lockedMatrix: remote.lockedMatrix });
+        setCurrentDay(prev => (prev !== remote.currentDay ? remote.currentDay : prev));
+        setLockedMatrix(prev => (JSON.stringify(prev) !== JSON.stringify(remote.lockedMatrix) ? remote.lockedMatrix : prev));
       }, err => console.error('Firestore listen error:', err));
     }).catch(() => { /* đã log trong firebase.ts — app vẫn chạy với localStorage */ });
     return () => {
@@ -155,11 +184,18 @@ const Mega645AnalyzerV10 = () => {
     safeSet(LS_LOCKED, lockedMatrix ? JSON.stringify(lockedMatrix) : null);
 
     const state = JSON.stringify({ currentDay, lockedMatrix: lockedMatrix || null });
-    if (state === lastRemoteStateRef.current) return;
+    if (state === baselineRef.current) return; // không phải thao tác mới (trạng thái nạp từ máy hoặc vừa nhận từ máy chủ)
+
+    // Thao tác mới của người dùng: ghi mốc thời gian
+    baselineRef.current = state;
+    updatedAtRef.current = Date.now();
+    safeSet(LS_SYNC_AT, String(updatedAtRef.current));
+    if (!syncReadyRef.current) return; // chưa đối chiếu lần đầu: bước đối chiếu sẽ đẩy bản này lên nếu nó mới hơn
+
+    const stamp = updatedAtRef.current;
     const timer = setTimeout(() => {
-      lastRemoteStateRef.current = state;
       authReady
-        .then(() => setDoc(STATE_DOC, { currentDay, lockedMatrix: lockedMatrix || null }, { merge: true }))
+        .then(() => setDoc(STATE_DOC, { currentDay, lockedMatrix: lockedMatrix || null, lockedUpdatedAt: stamp }, { merge: true }))
         .catch(err => console.error('Firebase save error:', err));
     }, 1000);
     return () => clearTimeout(timer);
@@ -186,9 +222,11 @@ const Mega645AnalyzerV10 = () => {
     if (!window.confirm('Xóa cache trên máy này và bỏ trạng thái nuôi vé? (Dữ liệu kỳ quay sẽ tải lại từ Google Sheets)')) return;
     [LS_RAW, LS_DAY, LS_LOCKED].forEach(k => safeSet(k, null));
     try {
-      lastRemoteStateRef.current = JSON.stringify({ currentDay: 1, lockedMatrix: null });
+      const stamp = Date.now();
+      safeSet(LS_SYNC_AT, String(stamp));
+      baselineRef.current = JSON.stringify({ currentDay: 1, lockedMatrix: null });
       await authReady;
-      await setDoc(STATE_DOC, { currentDay: 1, lockedMatrix: null }, { merge: true });
+      await setDoc(STATE_DOC, { currentDay: 1, lockedMatrix: null, lockedUpdatedAt: stamp }, { merge: true });
     } catch (err) {
       console.error('Không reset được Firestore:', err);
     }
