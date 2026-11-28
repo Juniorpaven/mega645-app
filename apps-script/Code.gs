@@ -14,6 +14,16 @@ const CFG = {
   SHEET_DATA: 'DATA_MEGA',
   SHEET_LOG: 'DU_DOAN_LOG',
   SHEET_REPORT: 'DOI_SOAT_CUON_CHIEU',
+  SHEET_BACKTEST: 'BACKTEST_DU_LIEU',
+  // 6 sheet đối soát riêng, mỗi cách đánh một sheet (RANDOM_10 là nhóm đối chứng, hiển thị trong từng sheet)
+  STRATEGY_SHEETS: {
+    COMBINATORIAL_10: 'DS_10_QUY_LUAT',
+    BALANCED: 'DS_SO_CO_DINH',
+    WHEEL: 'DS_BAO_10_SO',
+    REVERSE_WHEEL_8: 'DS_DANH_NGUOC',
+    AVOID_POPULAR: 'DS_TRANH_PHO_BIEN',
+    EXP_TREND_DOWN: 'DS_THU_NGHIEM',
+  },
   TICKET_PRICE: 10000,
   // Giải Mega 6/45: 3 số = Giải Ba, 4 = Giải Nhì, 5 = Giải Nhất, 6 = Jackpot (giá trị Jackpot thay đổi — dùng ước tính)
   PRIZES: { 3: 30000, 4: 300000, 5: 10000000, 6: 12000000000 },
@@ -57,6 +67,7 @@ function onOpen() {
     .createMenu('🎯 Mega 6/45')
     .addItem('Cào kết quả + đối soát ngay', 'syncResults')
     .addItem('Chỉ đối soát & lập lại báo cáo', 'settleAndReport')
+    .addItem('Dựng lại 6 sheet đối soát riêng', 'rebuildStrategySheets')
     .addSeparator()
     .addItem('Cài đặt lần đầu (setupMega)', 'setupMega')
     .addToUi();
@@ -69,6 +80,9 @@ function doGet(e) {
   try {
     const p = (e && e.parameter) || {};
     const action = p.action || 'draws';
+    if (action === 'overview') {
+      return json_({ status: 'SUCCESS', data: buildOverviewForApi_() });
+    }
     if (action === 'summary') {
       return json_({ status: 'SUCCESS', data: buildSummaryForApi_() });
     }
@@ -100,6 +114,9 @@ function doPost(e) {
   try {
     if (body.action === 'ADD_DRAW_RESULT') {
       return json_(addManualDraw_(body.date, body.numbers));
+    }
+    if (body.action === 'LOG_BACKTEST') {
+      return json_(logBacktest_(body));
     }
     if (body.action === 'SYNC') {
       // Job tự động (GitHub Actions) gọi trước khi sinh dự đoán: cào kết quả mới nhất ngay, không chờ trigger hằng giờ
@@ -738,6 +755,7 @@ function settlePredictionsReadOnly_(drawsDesc) {
 function settleAndReport_(draws) {
   const settled = settlePredictions_(draws);
   rebuildReport_(settled);
+  rebuildStrategySheets_(settled);
   return settled.length;
 }
 
@@ -857,4 +875,274 @@ function formatLogSheet_() {
   ]);
   if (sh.getFilter()) sh.getFilter().remove();
   sh.getRange(1, 1, sh.getMaxRows(), LOG_HEADERS.length).createFilter();
+}
+
+// ============================================================================
+// 6 SHEET ĐỐI SOÁT RIÊNG CHO TỪNG CÁCH ĐÁNH (DS_*)
+//   A. Theo dõi thật: vé job tự động sinh trước mỗi kỳ, đối soát với kết quả kỳ đó (từ DU_DOAN_LOG)
+//   B. Kiểm tra lịch sử: thuật toán hiện tại chạy lại trên N kỳ quá khứ, mỗi kỳ chỉ dùng dữ liệu trước nó
+//      (do GitHub Actions tính rồi gửi lên bằng action LOG_BACKTEST, lưu ở sheet BACKTEST_DU_LIEU)
+// ============================================================================
+const BACKTEST_HEADERS = ['Kỳ quay', 'Kết quả', 'Chiến lược', 'Số vé', 'Trùng 0', 'Trùng 1', 'Trùng 2', 'Trùng 3', 'Trùng 4',
+  'Trùng 5', 'Trùng 6', 'Phiên bản code', 'Tạo lúc'];
+const DS_SUMMARY_HEADERS = ['Phần', 'Số kỳ', 'Số vé', 'TB trùng/vé', 'TB trùng nhóm ngẫu nhiên cùng kỳ', 'Chênh lệch',
+  'z so với ngẫu nhiên', 'Vé trùng 3 số', 'Vé trùng 4 số', 'Vé trùng 5 số', 'Vé trùng 6 số', 'Chi phí', 'Thưởng (sau thuế)',
+  'Lãi / Lỗ', 'ROI', 'Đang đi đúng hướng?'];
+const DS_DETAIL_HEADERS = ['Kỳ quay', 'Kết quả', 'Số vé', 'Trùng 0', 'Trùng 1', 'Trùng 2', 'Trùng 3', 'Trùng 4', 'Trùng 5',
+  'Trùng 6', 'TB trùng kỳ này', 'Nhóm ngẫu nhiên kỳ này', 'Lãi / Lỗ kỳ', 'Lãi / Lỗ lũy kế', 'TB trùng lũy kế', 'Ngẫu nhiên lũy kế'];
+
+function logBacktest_(body) {
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  if (rows.length === 0 || rows.length > 20000) return { status: 'ERROR', message: 'rows rỗng hoặc quá lớn' };
+  const now = new Date();
+  const version = String(body.codeVersion || '').slice(0, 20);
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const target = normDate_(r.target);
+    const result = validTicket_(r.result);
+    const hits = Array.isArray(r.hits) && r.hits.length === 7 ? r.hits.map(Number) : null;
+    const tickets = Number(r.tickets);
+    if (!target || !result || !hits || !/^[A-Z0-9_]{2,32}$/.test(String(r.strategy)) ||
+      !(tickets >= 1 && tickets <= CFG.MAX_TICKETS_PER_STRATEGY) ||
+      hits.some(function (h) { return !(h >= 0 && Math.floor(h) === h); }) ||
+      hits.reduce(function (s, h) { return s + h; }, 0) !== tickets) {
+      return { status: 'ERROR', message: 'Dòng ' + (i + 1) + ' không hợp lệ' };
+    }
+    out.push([toDate_(target), result.map(pad2_).join(' '), String(r.strategy), tickets].concat(hits, [version, now]));
+  }
+  const sh = getSheet_(CFG.SHEET_BACKTEST);
+  sh.clear();
+  ensureRows_(sh, out.length + 1);
+  sh.getRange(1, 1, 1, BACKTEST_HEADERS.length).setValues([BACKTEST_HEADERS]).setFontWeight('bold');
+  sh.getRange(2, 1, out.length, BACKTEST_HEADERS.length).setValues(out);
+  sh.getRange(2, 1, out.length, 1).setNumberFormat('yyyy-mm-dd');
+  sh.setFrozenRows(1);
+  rebuildStrategySheets_(settlePredictionsReadOnly_(readDraws_()));
+  return { status: 'SUCCESS', rows: out.length, draws: uniq_(out.map(function (r) { return normDate_(r[0]); })).length };
+}
+
+function readBacktest_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CFG.SHEET_BACKTEST);
+  if (!sh || sh.getLastRow() < 2) return { rows: [], version: '', createdAt: '' };
+  const values = sh.getRange(2, 1, sh.getLastRow() - 1, BACKTEST_HEADERS.length).getValues();
+  const rows = [];
+  values.forEach(function (v) {
+    const target = normDate_(v[0]);
+    if (!target) return;
+    rows.push({ target: target, result: String(v[1]), strategy: String(v[2]), tickets: Number(v[3]), hits: v.slice(4, 11).map(Number) });
+  });
+  const last = values[values.length - 1];
+  return { rows: rows, version: String(last[11] || ''), createdAt: last[12] };
+}
+
+/** Gom vé đã đối soát (theo dõi thật) thành 1 dòng / (kỳ, chiến lược) giống dữ liệu kiểm tra lịch sử */
+function forwardRows_(settled) {
+  const by = {};
+  settled.forEach(function (x) {
+    const key = x.target + '|' + x.strategy;
+    const g = by[key] || (by[key] = { target: x.target, result: x.result.map(pad2_).join(' '), strategy: x.strategy, tickets: 0, hits: [0, 0, 0, 0, 0, 0, 0] });
+    g.tickets++;
+    g.hits[x.matches]++;
+  });
+  return Object.keys(by).map(function (k) { return by[k]; });
+}
+
+function rowMean_(r) {
+  return r.hits.reduce(function (s, c, k) { return s + c * k; }, 0) / r.tickets;
+}
+
+function rowPrize_(r) {
+  let p = 0;
+  for (let k = 3; k <= 6; k++) p += r.hits[k] * netPrize_(CFG.PRIZES[k]);
+  return p;
+}
+
+/** Tóm tắt 1 chiến lược trên 1 phần dữ liệu (thật hoặc lịch sử), so CẶP với RANDOM_10 cùng kỳ */
+function dsSummary_(rows, strategy, label, opts) {
+  const mine = rows.filter(function (r) {
+    return r.strategy === strategy && (!opts.from || r.target > opts.from);
+  }).sort(function (a, b) { return a.target < b.target ? -1 : 1; });
+  const rnd = {};
+  rows.forEach(function (r) { if (r.strategy === 'RANDOM_10') rnd[r.target] = r; });
+  const tickets = mine.reduce(function (s, r) { return s + r.tickets; }, 0);
+  const hits = [0, 0, 0, 0, 0, 0, 0];
+  let matchSum = 0;
+  let prize = 0;
+  mine.forEach(function (r) {
+    r.hits.forEach(function (c, k) { hits[k] += c; matchSum += c * k; });
+    prize += rowPrize_(r);
+  });
+  const paired = mine.filter(function (r) { return rnd[r.target]; });
+  const diffs = paired.map(function (r) { return rowMean_(r) - rowMean_(rnd[r.target]); });
+  const rndMean = paired.length ? paired.reduce(function (s, r) { return s + rowMean_(rnd[r.target]); }, 0) / paired.length : '';
+  const avg = tickets ? matchSum / tickets : '';
+  const z = tStat_(diffs, 0);
+  const thr = BONFERRONI_Z[6];
+  let verdict;
+  if (mine.length < CFG.MIN_DRAWS_VERDICT) verdict = 'Chưa đủ dữ liệu (' + mine.length + '/' + CFG.MIN_DRAWS_VERDICT + ' kỳ)';
+  else if (z === '') verdict = 'Chưa so được với nhóm ngẫu nhiên';
+  else if (z >= thr) verdict = 'Có dấu hiệu TỐT hơn ngẫu nhiên';
+  else if (z <= -thr) verdict = 'KÉM hơn ngẫu nhiên';
+  else verdict = 'Không khác ngẫu nhiên';
+  if (opts.note) verdict += ' — ' + opts.note;
+  const cost = tickets * CFG.TICKET_PRICE;
+  return {
+    label: label, draws: mine.length, tickets: tickets, avg: avg, rndMean: rndMean,
+    diff: avg === '' || rndMean === '' ? '' : avg - rndMean, z: z === '' ? '' : Math.round(z * 100) / 100,
+    hits: hits, cost: cost, prize: prize, pl: prize - cost, roi: cost ? (prize - cost) / cost : '', verdict: verdict, rows: mine, rnd: rnd,
+  };
+}
+
+function dsDetail_(s) {
+  // Lũy kế theo thời gian (cũ -> mới), hiển thị mới nhất trước
+  let cumPl = 0, cumMatch = 0, cumTk = 0, cumRm = 0, cumRt = 0;
+  const chrono = s.rows.map(function (r) {
+    const rr = s.rnd[r.target];
+    const pl = rowPrize_(r) - r.tickets * CFG.TICKET_PRICE;
+    cumPl += pl;
+    cumMatch += rowMean_(r) * r.tickets;
+    cumTk += r.tickets;
+    if (rr) { cumRm += rowMean_(rr) * rr.tickets; cumRt += rr.tickets; }
+    return [toDate_(r.target), r.result, r.tickets].concat(r.hits,
+      [rowMean_(r), rr ? rowMean_(rr) : '', pl, cumPl, cumMatch / cumTk, cumRt ? cumRm / cumRt : '']);
+  });
+  return chrono;
+}
+
+function rebuildStrategySheets_(settled) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const fwd = forwardRows_(settled);
+  const bt = readBacktest_();
+  const W = DS_SUMMARY_HEADERS.length;
+  const pr = [0, 1, 2, 3, 4, 5, 6].map(pMatch_);
+  const evTicket = pr[3] * CFG.PRIZES[3] + pr[4] * CFG.PRIZES[4] + pr[5] * CFG.PRIZES[5];
+
+  Object.keys(CFG.STRATEGY_SHEETS).forEach(function (id) {
+    const sh = getSheet_(CFG.STRATEGY_SHEETS[id]);
+    sh.clear();
+    sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).clearFormat();
+    sh.getCharts().forEach(function (c) { sh.removeChart(c); });
+    sh.setTabColor('#1e3a8a');
+
+    const sFwd = dsSummary_(fwd, id, 'A. Theo dõi thật', { from: CFG.FORWARD_FROM[id] || '' });
+    const sBt = dsSummary_(bt.rows, id, 'B. Kiểm tra lịch sử', {
+      note: id === 'EXP_TREND_DOWN' ? 'cấu hình này được chọn trên chính dữ liệu lịch sử, không dùng phần B để kết luận' : '',
+    });
+    let row = 1;
+    const line = function (values, style) {
+      ensureRows_(sh, row);
+      const width = values.length;
+      sh.getRange(row, 1, 1, width).setValues([values]);
+      if (style === 'title') sh.getRange(row, 1, 1, W).setBackground('#0f172a').setFontColor('#ffffff').setFontWeight('bold');
+      if (style === 'section') sh.getRange(row, 1, 1, W).setBackground('#1e3a8a').setFontColor('#ffffff').setFontWeight('bold');
+      if (style === 'header') sh.getRange(row, 1, 1, width).setBackground('#e2e8f0').setFontWeight('bold').setWrap(true);
+      row++;
+    };
+    const pad = function (arr) { return arr.concat(new Array(Math.max(0, W - arr.length)).fill('')); };
+
+    line(pad(['ĐỐI SOÁT RIÊNG: ' + (CFG.STRATEGIES[id] || id) + ' (' + id + ') — cập nhật ' +
+      Utilities.formatDate(new Date(), CFG.TZ, 'dd/MM/yyyy HH:mm')]), 'title');
+    line(pad(['Cách đọc: "TB trùng/vé" của vé ngẫu nhiên là 0,8. Cột "z so với ngẫu nhiên" so cặp với nhóm RANDOM_10 trên CÙNG kỳ quay; ' +
+      'chỉ kết luận khi ≥ ' + CFG.MIN_DRAWS_VERDICT + ' kỳ và |z| ≥ ' + BONFERRONI_Z[6] + ' (đã hiệu chỉnh cho 6 cách đánh). ' +
+      'Phần B dùng đúng thuật toán hiện tại, mỗi kỳ chỉ dùng dữ liệu trước kỳ đó' +
+      (bt.version ? ' (phiên bản code ' + bt.version + ')' : ' — CHƯA có dữ liệu, chạy workflow "Kiểm tra lịch sử các cách đánh"') + '.']));
+    row++;
+    line(DS_SUMMARY_HEADERS, 'header');
+    const sumRow0 = row;
+    [sFwd, sBt].forEach(function (s) {
+      line([s.label, s.draws, s.tickets, s.avg, s.rndMean, s.diff, s.z, s.hits[3], s.hits[4], s.hits[5], s.hits[6],
+        s.cost, s.prize, s.pl, s.roi, s.verdict]);
+    });
+    line(['Lý thuyết (1 vé ngẫu nhiên)', '', 1, 0.8, 0.8, 0, '', pr[3], pr[4], pr[5], pr[6], CFG.TICKET_PRICE, evTicket,
+      evTicket - CFG.TICKET_PRICE, (evTicket - CFG.TICKET_PRICE) / CFG.TICKET_PRICE, 'Mốc so sánh (chưa tính Jackpot)']);
+    sh.getRange(sumRow0, 4, 3, 3).setNumberFormat('0.000');
+    sh.getRange(sumRow0, 7, 3, 1).setNumberFormat('0.00');
+    sh.getRange(sumRow0, 8, 2, 4).setNumberFormat('#,##0');
+    sh.getRange(sumRow0 + 2, 8, 1, 4).setNumberFormat('0.0000%');
+    sh.getRange(sumRow0, 12, 3, 3).setNumberFormat('#,##0 "₫"');
+    sh.getRange(sumRow0, 15, 3, 1).setNumberFormat('0.0%');
+    sh.getRange(sumRow0 + 2, 1, 1, W).setFontStyle('italic').setBackground('#f8fafc');
+    const plRanges = [sh.getRange(sumRow0, 14, 3, 2)];
+    row++;
+
+    let chartData = null;
+    [{ s: sFwd, title: 'A. THEO DÕI THẬT — từng kỳ (mới nhất trước)' },
+      { s: sBt, title: 'B. KIỂM TRA LỊCH SỬ — từng kỳ (mới nhất trước)' }].forEach(function (part) {
+      line(pad([part.title]), 'section');
+      line(DS_DETAIL_HEADERS, 'header');
+      const chrono = dsDetail_(part.s);
+      if (chrono.length === 0) {
+        line(pad(['Chưa có kỳ nào được đối soát.']));
+      } else {
+        const rows = chrono.slice().reverse();
+        ensureRows_(sh, row + rows.length - 1);
+        sh.getRange(row, 1, rows.length, DS_DETAIL_HEADERS.length).setValues(rows);
+        sh.getRange(row, 1, rows.length, 1).setNumberFormat('yyyy-mm-dd');
+        sh.getRange(row, 11, rows.length, 2).setNumberFormat('0.000');
+        sh.getRange(row, 13, rows.length, 2).setNumberFormat('#,##0 "₫"');
+        sh.getRange(row, 15, rows.length, 2).setNumberFormat('0.000');
+        plRanges.push(sh.getRange(row, 13, rows.length, 2));
+        row += rows.length;
+        if (part.s === sBt || !chartData) chartData = chrono;
+      }
+      row++;
+    });
+
+    sh.setConditionalFormatRules([
+      SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(0).setFontColor('#dc2626').setRanges(plRanges).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setFontColor('#16a34a').setRanges(plRanges).build(),
+    ]);
+
+    // Biểu đồ: TB trùng/vé lũy kế của cách đánh này so với nhóm ngẫu nhiên và mốc lý thuyết 0,8
+    if (chartData && chartData.length > 1) {
+      const C0 = 22; // cột V..Y: dữ liệu cho biểu đồ (nằm dưới biểu đồ)
+      const data = [['Kỳ', 'Cách đánh này', 'Ngẫu nhiên', 'Lý thuyết 0,8']].concat(chartData.map(function (r) {
+        return [r[0], r[14], r[15], 0.8];
+      }));
+      ensureRows_(sh, data.length);
+      sh.getRange(1, C0, data.length, 4).setValues(data);
+      sh.getRange(2, C0, data.length - 1, 1).setNumberFormat('yyyy-mm-dd');
+      sh.insertChart(sh.newChart()
+        .setChartType(Charts.ChartType.LINE)
+        .addRange(sh.getRange(1, C0, data.length, 4))
+        .setNumHeaders(1)
+        .setPosition(1, 18, 0, 0)
+        .setOption('title', 'TB số trùng/vé lũy kế (càng lâu càng đáng tin)')
+        .setOption('legend', { position: 'bottom' })
+        .setOption('width', 620)
+        .setOption('height', 300)
+        .build());
+    }
+    sh.setFrozenRows(0);
+    sh.setColumnWidth(1, 150);
+    sh.setColumnWidth(2, 140);
+    sh.setColumnWidth(16, 300);
+  });
+}
+
+/** Dữ liệu tổng quan cho web (GET ?action=overview): mỗi cách đánh có phần theo dõi thật và kiểm tra lịch sử */
+function buildOverviewForApi_() {
+  const fwd = forwardRows_(settlePredictionsReadOnly_(readDraws_()));
+  const bt = readBacktest_();
+  const pick = function (s) {
+    return { draws: s.draws, tickets: s.tickets, avgMatches: s.avg, randomAvg: s.rndMean, diff: s.diff, z: s.z,
+      hits: { 3: s.hits[3], 4: s.hits[4], 5: s.hits[5], 6: s.hits[6] }, roi: s.roi, verdict: s.verdict };
+  };
+  return {
+    backtestVersion: bt.version,
+    strategies: Object.keys(CFG.STRATEGY_SHEETS).map(function (id) {
+      return {
+        strategy: id,
+        forward: pick(dsSummary_(fwd, id, '', { from: CFG.FORWARD_FROM[id] || '' })),
+        backtest: pick(dsSummary_(bt.rows, id, '', {
+          note: id === 'EXP_TREND_DOWN' ? 'cấu hình được chọn trên chính dữ liệu lịch sử' : '',
+        })),
+      };
+    }),
+  };
+}
+
+function rebuildStrategySheets() {
+  rebuildStrategySheets_(settlePredictionsReadOnly_(readDraws_()));
 }

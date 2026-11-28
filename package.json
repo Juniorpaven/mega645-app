@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "predict": "tsx tools/predict.ts"
+    "predict": "tsx tools/predict.ts",
+    "backtest": "tsx tools/backtest.ts"
   },
   "dependencies": {
     "firebase": "^13.4.0",

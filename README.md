@@ -25,6 +25,7 @@ Mỗi kỳ: kết quả mới về → Apps Script đối soát vé của kỳ t
 | `src/sheetsApi.ts` | Client gọi Apps Script. |
 | `src/components.tsx` | Các component hiển thị. |
 | `tools/predict.ts` | Job tự động sinh dự đoán và ghi vào Sheets (`npm run predict`, chạy bởi `.github/workflows/auto-predict.yml`). |
+| `src/backtest.ts`, `tools/backtest.ts` | Kiểm tra lịch sử 6 cách đánh (`npm run backtest`, chạy bởi `.github/workflows/backtest.yml`), dữ liệu cho 6 sheet `DS_*`. |
 | `tools/e2e/` | Chạy thử cả vòng lặp ở máy bằng bản giả lập Google Sheets. |
 | `apps-script/` | Mã nguồn Apps Script cho file Sheets. Xem [hướng dẫn cài](apps-script/README.md). |
 
