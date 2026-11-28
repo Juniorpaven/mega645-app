@@ -1,5 +1,5 @@
 process.argv[2] = require('path').resolve(__dirname, '../../apps-script/Code.gs');
-const ctx = require('./mock.js');
+const ctx = require('./mock.cjs');
 const http = require('http'); const fs = require('fs');
 const all = JSON.parse(fs.readFileSync(process.env.DRAWS_JSON, 'utf8'));
 const GH = 'https://raw.githubusercontent.com/vietvudanh/vietlott-data/master/data/power645.jsonl';

@@ -603,6 +603,9 @@ const DETAIL_HEADERS = ['Kỳ quay', 'Kết quả', 'Chiến lược', 'Số vé
 function rebuildReport_(settled) {
   const sh = getSheet_(CFG.SHEET_REPORT);
   sh.clear();
+  // sheet.clear() KHÔNG xoá định dạng số cũ (đã gặp: cột ₫ và % của bảng cũ còn sót ở các hàng trống,
+  // làm "180" hiện thành "18000,0%"). Xoá định dạng toàn bộ vùng trước khi dựng lại.
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).clearFormat();
   sh.setFrozenRows(0);
   const W = SUMMARY_HEADERS.length;
   let row = 1;
@@ -632,6 +635,8 @@ function rebuildReport_(settled) {
     sh.getRange(r0, 8, n, 1).setNumberFormat('0.0%');
     sh.getRange(r0, 9, n, 2).setNumberFormat('0.000');
     sh.getRange(r0, 15, n, 1).setNumberFormat('0.00%');
+    if (n > 1) sh.getRange(r0, 16, n - 1, 7).setNumberFormat('#,##0'); // số vé trùng 0..6 (đếm)
+    sh.getRange(r0 + n - 1, 16, 1, 7).setNumberFormat('0.0000%'); // dòng LÝ THUYẾT: xác suất mỗi vé
     sh.getRange(r0 + n - 1, 1, 1, W).setFontStyle('italic').setBackground('#f8fafc');
     plRanges.push(sh.getRange(r0, 7, n, 2));
   };
