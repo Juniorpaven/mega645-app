@@ -20,13 +20,23 @@ const CFG = {
   PRIZE_NAMES: { 3: 'Giải Ba', 4: 'Giải Nhì', 5: 'Giải Nhất', 6: 'Jackpot' },
   RECENT_WINDOW: 30,
   MAX_TICKETS_PER_STRATEGY: 60,
+  // Kết luận "tốt hơn / kém hơn ngẫu nhiên" chỉ được đưa ra khi có đủ số kỳ (xem docs/BAO_CAO_DANH_GIA_THUAT_TOAN.md, mục 4.3)
+  MIN_DRAWS_VERDICT: 100,
+  // Chiến lược được chọn SAU khi nhìn dữ liệu quá khứ: chỉ các kỳ SAU ngày này mới tính vào kết luận
+  FORWARD_FROM: { EXP_TREND_DOWN: '2026-11-26', AVOID_POPULAR: '2026-11-26' },
+  // Thuế thu nhập từ trúng thưởng: 10% phần vượt 10 triệu đồng mỗi lần trúng (chỉ ảnh hưởng Jackpot)
+  TAX_ENABLED: true,
+  TAX_FREE_LIMIT: 10000000,
+  TAX_RATE: 0.1,
   SOURCE_GITHUB: 'https://raw.githubusercontent.com/vietvudanh/vietlott-data/master/data/power645.jsonl',
   SOURCE_VIETLOTT: 'https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/645',
   STRATEGIES: {
     COMBINATORIAL_10: '10 quy luật + bao thu gọn (30 vé)',
-    BALANCED: 'Cân bằng đầu 4 / đuôi 3-8 (15 vé)',
+    BALANCED: 'Hệ thống số cố định: đầu 4 / đuôi 3-8 / số nhỏ (15 vé)',
     WHEEL: 'Bao 10 số khuôn 10 vé',
     REVERSE_WHEEL_8: 'Bao ngược 8 số (4 vé)',
+    AVOID_POPULAR: 'Tránh số phổ biến (10 vé) — chỉ giảm khả năng chia Jackpot',
+    EXP_TREND_DOWN: 'THỬ NGHIỆM: xu hướng giảm 10/50 kỳ (10 vé)',
     RANDOM_10: 'ĐỐI CHỨNG: ngẫu nhiên (10 vé)',
     LEGACY_30: 'Log cũ trước khi nâng cấp (30 vé)',
   },
@@ -90,6 +100,10 @@ function doPost(e) {
   try {
     if (body.action === 'ADD_DRAW_RESULT') {
       return json_(addManualDraw_(body.date, body.numbers));
+    }
+    if (body.action === 'SYNC') {
+      // Job tự động (GitHub Actions) gọi trước khi sinh dự đoán: cào kết quả mới nhất ngay, không chờ trigger hằng giờ
+      return json_({ status: 'SUCCESS', message: syncResultsCore_() });
     }
     if (body.action === 'LOG_PREDICTIONS') {
       let basedOn = body.basedOnDate;
@@ -327,6 +341,15 @@ function syncResults() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return 'Đang có tiến trình khác chạy';
   try {
+    return syncResultsCore_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Phần cào + đối soát (người gọi phải đang giữ khoá). Dùng chung cho trigger và action SYNC của job tự động. */
+function syncResultsCore_() {
+  {
     const existing = readDraws_();
     let incoming = [];
     const errors = [];
@@ -357,8 +380,6 @@ function syncResults() {
       (errors.length ? ' | Lỗi: ' + errors.join('; ') : '');
     console.log(msg);
     return msg;
-  } finally {
-    lock.releaseLock();
   }
 }
 
@@ -472,14 +493,22 @@ function pMatch_(k) {
   return comb_(6, k) * comb_(39, 6 - k) / comb_(45, 6);
 }
 
+const BONFERRONI_Z = { 1: 1.96, 2: 2.24, 3: 2.39, 4: 2.5, 5: 2.58, 6: 2.64, 7: 2.69, 8: 2.73, 9: 2.77, 10: 2.81 };
+
+/** Tiền thưởng sau thuế (10% phần vượt 10 triệu / lần trúng). */
+function netPrize_(gross) {
+  if (!CFG.TAX_ENABLED || gross <= CFG.TAX_FREE_LIMIT) return gross;
+  return gross - CFG.TAX_RATE * (gross - CFG.TAX_FREE_LIMIT);
+}
+
 function aggregate_(rows) {
   const by = {};
   rows.forEach(function (x) {
-    const a = by[x.strategy] || (by[x.strategy] = { tickets: 0, prize: 0, sumMatch: 0, hits: { 3: 0, 4: 0, 5: 0, 6: 0 }, draws: {} });
+    const a = by[x.strategy] || (by[x.strategy] = { tickets: 0, prize: 0, sumMatch: 0, hits: [0, 0, 0, 0, 0, 0, 0], draws: {} });
     a.tickets++;
-    a.prize += x.prize;
+    a.prize += netPrize_(x.prize);
     a.sumMatch += x.matches;
-    if (x.matches >= 3) a.hits[x.matches]++;
+    a.hits[x.matches]++;
     const d = a.draws[x.target] || (a.draws[x.target] = { n: 0, sum: 0 });
     d.n++;
     d.sum += x.matches;
@@ -496,50 +525,79 @@ function strategyOrder_(names) {
   });
 }
 
-/**
- * Hệ số z so với ngẫu nhiên: dùng trung bình số trùng THEO TỪNG KỲ (các kỳ độc lập với nhau),
- * vì các vé trong cùng 1 bộ bao có tương quan mạnh.
- */
-function zScore_(a) {
-  const means = Object.keys(a.draws).map(function (k) { return a.draws[k].sum / a.draws[k].n; });
-  const D = means.length;
-  if (D < 5) return '';
-  const mu = means.reduce(function (s, x) { return s + x; }, 0) / D;
-  const v = means.reduce(function (s, x) { return s + (x - mu) * (x - mu); }, 0) / (D - 1);
+/** Thống kê t của một dãy giá trị THEO TỪNG KỲ so với mu (các kỳ độc lập; vé trong cùng kỳ tương quan nên không gộp vé). */
+function tStat_(values, mu) {
+  const n = values.length;
+  if (n < 5) return '';
+  const m = values.reduce(function (s, x) { return s + x; }, 0) / n;
+  const v = values.reduce(function (s, x) { return s + (x - m) * (x - m); }, 0) / (n - 1);
   if (v <= 0) return '';
-  return (mu - 0.8) / Math.sqrt(v / D);
+  return (m - mu) / Math.sqrt(v / n);
 }
 
-function verdict_(z) {
-  if (z === '') return 'Chưa đủ dữ liệu (cần ≥ 5 kỳ)';
-  if (z >= 2) return 'Tốt hơn ngẫu nhiên (cần theo dõi thêm)';
-  if (z <= -2) return 'Kém hơn ngẫu nhiên';
-  return 'Không khác ngẫu nhiên';
+/**
+ * Tổng hợp theo chiến lược. Kết luận (verdict) dựa trên:
+ *  - chỉ các kỳ SAU ngày chốt (CFG.FORWARD_FROM) nếu chiến lược được chọn sau khi nhìn dữ liệu;
+ *  - so sánh CẶP từng kỳ với RANDOM_10 (độ nhạy cao hơn so với mốc 0,8);
+ *  - tối thiểu CFG.MIN_DRAWS_VERDICT kỳ và ngưỡng hiệu chỉnh theo số chiến lược đang so sánh (Bonferroni).
+ */
+function computeSummary_(rows) {
+  const agg = aggregate_(rows);
+  const names = strategyOrder_(Object.keys(agg));
+  const rnd = agg['RANDOM_10'];
+  const compared = names.filter(function (n) { return n !== 'RANDOM_10' && n !== 'LEGACY_30'; }).length;
+  const thr = BONFERRONI_Z[Math.min(Math.max(compared, 1), 10)] || 3;
+
+  return names.map(function (name) {
+    const a = agg[name];
+    const from = CFG.FORWARD_FROM[name] || '';
+    const targets = Object.keys(a.draws).filter(function (t) { return !from || t > from; }).sort();
+    const meanOf = function (g, t) { return g.draws[t].sum / g.draws[t].n; };
+    const z08 = tStat_(targets.map(function (t) { return meanOf(a, t); }), 0.8);
+    let zRnd = '';
+    if (name !== 'RANDOM_10' && rnd) {
+      const common = targets.filter(function (t) { return rnd.draws[t]; });
+      zRnd = tStat_(common.map(function (t) { return meanOf(a, t) - meanOf(rnd, t); }), 0);
+    }
+
+    let verdict;
+    if (name === 'RANDOM_10') verdict = 'Mốc đối chứng';
+    else if (name === 'LEGACY_30') verdict = 'Dữ liệu cũ (không kết luận)';
+    else if (targets.length < CFG.MIN_DRAWS_VERDICT) verdict = 'Chưa đủ dữ liệu (' + targets.length + '/' + CFG.MIN_DRAWS_VERDICT + ' kỳ)';
+    else if (zRnd === '') verdict = 'Chưa so được với nhóm ngẫu nhiên';
+    else if (zRnd >= thr) verdict = 'Tốt hơn ngẫu nhiên (ngưỡng hiệu chỉnh z ≥ ' + thr + ')';
+    else if (zRnd <= -thr) verdict = 'Kém hơn ngẫu nhiên';
+    else verdict = 'Không khác ngẫu nhiên';
+
+    const cost = a.tickets * CFG.TICKET_PRICE;
+    const avg = a.sumMatch / a.tickets;
+    return {
+      name: name, desc: CFG.STRATEGIES[name] || '', draws: Object.keys(a.draws).length, tickets: a.tickets, cost: cost,
+      prize: a.prize, pl: a.prize - cost, roi: cost ? (a.prize - cost) / cost : 0, avg: avg, lift: avg / 0.8,
+      nConc: targets.length, z08: z08 === '' ? '' : Math.round(z08 * 100) / 100,
+      zRnd: zRnd === '' ? '' : Math.round(zRnd * 100) / 100, verdict: verdict,
+      winRate: (a.hits[3] + a.hits[4] + a.hits[5] + a.hits[6]) / a.tickets, hits: a.hits,
+    };
+  });
 }
 
 function summaryRows_(rows) {
-  const agg = aggregate_(rows);
-  const out = strategyOrder_(Object.keys(agg)).map(function (name) {
-    const a = agg[name];
-    const cost = a.tickets * CFG.TICKET_PRICE;
-    const avg = a.sumMatch / a.tickets;
-    const z = zScore_(a);
-    const winRate = (a.hits[3] + a.hits[4] + a.hits[5] + a.hits[6]) / a.tickets;
-    return [name, CFG.STRATEGIES[name] || '', Object.keys(a.draws).length, a.tickets, cost, a.prize, a.prize - cost,
-      cost ? (a.prize - cost) / cost : 0, avg, avg / 0.8, z === '' ? '' : Math.round(z * 100) / 100, verdict_(z), winRate,
-      a.hits[3], a.hits[4], a.hits[5], a.hits[6]];
+  const out = computeSummary_(rows).map(function (s) {
+    return [s.name, s.desc, s.draws, s.tickets, s.cost, s.prize, s.pl, s.roi, s.avg, s.lift, s.nConc, s.z08, s.zRnd, s.verdict,
+      s.winRate].concat(s.hits);
   });
   // Dòng lý thuyết cho 1 vé ngẫu nhiên (không tính Jackpot vì giá trị thay đổi)
   const ev = pMatch_(3) * CFG.PRIZES[3] + pMatch_(4) * CFG.PRIZES[4] + pMatch_(5) * CFG.PRIZES[5];
-  out.push(['LÝ THUYẾT', 'Vé ngẫu nhiên — kỳ vọng toán học (chưa tính Jackpot)', '', 1, CFG.TICKET_PRICE, ev, ev - CFG.TICKET_PRICE,
-    (ev - CFG.TICKET_PRICE) / CFG.TICKET_PRICE, 0.8, 1, 0, 'Mốc so sánh', pMatch_(3) + pMatch_(4) + pMatch_(5) + pMatch_(6),
-    pMatch_(3), pMatch_(4), pMatch_(5), pMatch_(6)]);
+  const pr = [0, 1, 2, 3, 4, 5, 6].map(pMatch_);
+  out.push(['LÝ THUYẾT', 'Vé ngẫu nhiên — xác suất mỗi vé & kỳ vọng toán học (chưa tính Jackpot)', '', 1, CFG.TICKET_PRICE, ev, ev - CFG.TICKET_PRICE,
+    (ev - CFG.TICKET_PRICE) / CFG.TICKET_PRICE, 0.8, 1, '', '', '', 'Mốc so sánh', pr[3] + pr[4] + pr[5] + pr[6]].concat(pr));
   return out;
 }
 
-const SUMMARY_HEADERS = ['Chiến lược', 'Mô tả', 'Số kỳ', 'Số vé', 'Chi phí', 'Tiền thưởng', 'Lãi / Lỗ', 'ROI',
-  'TB số trùng/vé', 'Hệ số so ngẫu nhiên', 'Độ lệch z', 'Đánh giá', 'Tỷ lệ vé có giải', 'G.Ba (3)', 'G.Nhì (4)', 'G.Nhất (5)', 'Jackpot (6)'];
-const DETAIL_HEADERS = ['Kỳ quay', 'Kết quả', 'Chiến lược', 'Số vé', 'Trùng cao nhất', 'TB trùng', 'G.Ba', 'G.Nhì', 'G.Nhất', 'Jackpot',
+const SUMMARY_HEADERS = ['Chiến lược', 'Mô tả', 'Số kỳ đã đối soát', 'Số vé', 'Chi phí', 'Tiền thưởng (sau thuế)', 'Lãi / Lỗ', 'ROI',
+  'TB số trùng/vé', 'Hệ số so ngẫu nhiên', 'Số kỳ dùng kết luận', 'z so với 0,8', 'z so với RANDOM_10', 'Đánh giá', 'Tỷ lệ vé có giải',
+  'Vé trùng 0 số', 'Vé trùng 1 số', 'Vé trùng 2 số', 'Vé trùng 3 số (G.Ba)', 'Vé trùng 4 số (G.Nhì)', 'Vé trùng 5 số (G.Nhất)', 'Vé trùng 6 số (Jackpot)'];
+const DETAIL_HEADERS = ['Kỳ quay', 'Kết quả', 'Chiến lược', 'Số vé', 'Trùng cao nhất', 'TB trùng', 'G.Ba (3 số)', 'G.Nhì (4 số)', 'G.Nhất (5 số)', 'Jackpot (6 số)',
   'Chi phí', 'Tiền thưởng', 'Lãi / Lỗ'];
 
 function rebuildReport_(settled) {
@@ -568,12 +626,14 @@ function rebuildReport_(settled) {
     sh.getRange(row, 1, 1, cols.length).setBackground('#e2e8f0').setFontWeight('bold').setWrap(true);
     put([cols]);
   };
+  const plRanges = []; // vùng Lãi/Lỗ & ROI để tô đỏ/xanh
   const fmtSummary = function (range, r0, n) {
     sh.getRange(r0, 5, n, 3).setNumberFormat('#,##0 "₫"');
     sh.getRange(r0, 8, n, 1).setNumberFormat('0.0%');
     sh.getRange(r0, 9, n, 2).setNumberFormat('0.000');
-    sh.getRange(r0, 13, n, 1).setNumberFormat('0.00%');
+    sh.getRange(r0, 15, n, 1).setNumberFormat('0.00%');
     sh.getRange(r0 + n - 1, 1, 1, W).setFontStyle('italic').setBackground('#f8fafc');
+    plRanges.push(sh.getRange(r0, 7, n, 2));
   };
 
   const targets = uniq_(settled.map(function (x) { return x.target; })).sort().reverse();
@@ -583,7 +643,7 @@ function rebuildReport_(settled) {
 
   title('BÁO CÁO ĐỐI SOÁT CHIẾN LƯỢC MEGA 6/45 — cập nhật ' + Utilities.formatDate(new Date(), CFG.TZ, 'dd/MM/yyyy HH:mm'));
   put([['Giá vé ' + fmtMoney_(CFG.TICKET_PRICE) + 'đ · Jackpot tính ước ' + (CFG.PRIZES[6] / 1e9) + ' tỷ · ' +
-    'Hệ số so ngẫu nhiên = TB số trùng / 0,8 (một vé ngẫu nhiên trung bình trùng 0,8 số). |z| < 2 nghĩa là KHÔNG khác biệt có ý nghĩa so với mua ngẫu nhiên.']
+    'Hệ số so ngẫu nhiên = TB số trùng / 0,8. Kết luận chỉ đưa ra khi ≥ ' + CFG.MIN_DRAWS_VERDICT + ' kỳ, theo z so cặp với RANDOM_10 và ngưỡng hiệu chỉnh nhiều chiến lược; chiến lược chọn sau khi nhìn dữ liệu chỉ tính các kỳ sau ngày chốt. Tiền thưởng đã trừ thuế 10% phần vượt 10 triệu.']
     .concat(new Array(W - 1).fill(''))]);
   row++;
 
@@ -623,23 +683,21 @@ function rebuildReport_(settled) {
       sh.getRange(r0, 1, n, 1).setNumberFormat('yyyy-mm-dd');
       sh.getRange(r0, 6, n, 1).setNumberFormat('0.00');
       sh.getRange(r0, 11, n, 3).setNumberFormat('#,##0 "₫"');
+      plRanges.push(sh.getRange(r0, 13, n, 1));
     });
   } else {
     put([['Chưa có vé nào được đối soát.'].concat(new Array(DETAIL_HEADERS.length - 1).fill(''))]);
   }
 
   // Tô màu: lãi/lỗ âm đỏ, dương xanh; vé trúng (trùng ≥ 3) nổi bật
-  const lastRow = Math.max(row - 1, 1);
-  const rules = [
-    SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(0).setFontColor('#dc2626')
-      .setRanges([sh.getRange(1, 7, lastRow, 2), sh.getRange(1, 13, lastRow, 1)]).build(),
-    SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setFontColor('#16a34a')
-      .setRanges([sh.getRange(1, 7, lastRow, 2)]).build(),
-  ];
+  const rules = plRanges.length ? [
+    SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(0).setFontColor('#dc2626').setRanges(plRanges).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setFontColor('#16a34a').setRanges(plRanges).build(),
+  ] : [];
   sh.setConditionalFormatRules(rules);
   sh.setColumnWidth(1, 150);
   sh.setColumnWidth(2, 260);
-  sh.setColumnWidth(12, 230);
+  sh.setColumnWidth(14, 280);
 }
 
 /** Dữ liệu tóm tắt cho app (GET ?action=summary) */
@@ -648,8 +706,9 @@ function buildSummaryForApi_() {
   const settled = settlePredictionsReadOnly_(draws);
   const targets = uniq_(settled.map(function (x) { return x.target; })).sort().reverse().slice(0, CFG.RECENT_WINDOW);
   const recent = settled.filter(function (x) { return targets.indexOf(x.target) !== -1; });
-  return summaryRows_(recent).map(function (r) {
-    return { strategy: r[0], draws: r[2], tickets: r[3], cost: r[4], prize: r[5], roi: r[7], avgMatches: r[8], lift: r[9], z: r[10], verdict: r[11] };
+  return computeSummary_(recent).map(function (s) {
+    return { strategy: s.name, draws: s.draws, tickets: s.tickets, cost: s.cost, prize: s.prize, roi: s.roi, avgMatches: s.avg,
+      lift: s.lift, z: s.zRnd, verdict: s.verdict, hits: { 0: s.hits[0], 1: s.hits[1], 2: s.hits[2], 3: s.hits[3], 4: s.hits[4], 5: s.hits[5], 6: s.hits[6] } };
   });
 }
 

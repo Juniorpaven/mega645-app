@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { db, authReady } from './firebase';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { FileSpreadsheet, Calendar, Check, Activity, HeartPulse, Layers, Download, Upload, Trash2, PlusCircle, Copy, ClipboardPaste, Maximize2, Lock, Flame, Snowflake, Zap, RotateCcw, History, X, BarChart3 } from 'lucide-react';
@@ -8,17 +8,18 @@ import {
   formatDrawLine,
   normalizeDate,
   parseDrawLine,
+  STRATEGY_LABELS,
+  STRATEGY_NOTES,
   type StrategyId,
   type TicketStats,
 } from './strategies';
-import { fetchDraws, addDrawResult, logPredictions } from './sheetsApi';
+import { fetchDraws, addDrawResult, fetchSummary, type SummaryRow } from './sheetsApi';
 import { FrequencyHeatmap, HealthBadge, TicketRowV10, LineItem } from './components';
 
 // --- KHOÁ LƯU TRỮ CỤC BỘ ---
 const LS_RAW = 'mega645_rawData';
 const LS_DAY = 'mega645_currentDay';
 const LS_LOCKED = 'mega645_lockedMatrix';
-const LS_LAST_PREDICTION_SYNC = 'mega645_lastPredictionSync';
 
 const STATE_DOC = doc(db, 'mega645', 'data');
 
@@ -33,38 +34,6 @@ const safeSet = (key: string, value: string | null) => {
 };
 
 // Dữ liệu mẫu (chỉ dùng khi chưa tải được Google Sheets và chưa có cache)
-// Sample Data
-const INITIAL_EXCEL_DATA = `22-11-2023	03	14	22	26	31	43
-20-11-2023	05	12	19	28	35	44
-18-11-2023	02	05	14	26	33	40
-15-11-2023	01	10	12	25	31	42
-13-11-2023	07	14	22	28	36	45
-11-11-2023	05	08	19	21	34	39
-08-11-2023	03	15	26	30	40	44
-06-11-2023	12	18	22	25	33	41
-04-11-2023	01	05	09	14	27	38
-01-11-2023	04	11	19	23	35	45
-30-10-2023	02	09	15	22	31	40
-28-10-2023	05	11	18	25	33	42
-25-10-2023	01	08	14	20	29	38
-23-10-2023	03	12	19	24	35	44
-21-10-2023	06	15	22	28	36	41
-18-10-2023	02	10	17	25	32	39
-16-10-2023	04	13	21	29	34	43
-14-10-2023	01	07	15	23	30	45
-11-10-2023	05	12	18	26	33	40
-09-10-2023	03	09	16	22	31	42
-07-10-2023	02	08	14	20	28	37
-04-10-2023	06	11	19	25	34	44
-02-10-2023	01	10	17	24	32	41
-30-09-2023	04	13	21	29	36	45
-27-09-2023	05	12	18	26	33	40
-25-09-2023	02	09	15	22	30	39
-23-09-2023	03	11	19	27	35	43
-20-09-2023	01	08	16	24	31	42
-18-09-2023	06	14	21	28	36	44
-16-09-2023	04	10	17	25	32	41`;
-
 type NumberInsight = {
   num: number;
   lastDate: string;
@@ -74,12 +43,20 @@ type NumberInsight = {
   type: 'HOT' | 'WARM' | 'COLD';
 };
 
-type DataSource = 'SHEETS' | 'CACHE' | 'SAMPLE';
+type DataSource = 'SHEETS' | 'CACHE' | 'NONE';
+
+const REFRESH_MS = 5 * 60 * 1000; // tự làm mới kết quả mỗi 5 phút khi đang mở web
 
 const Mega645AnalyzerV10 = () => {
   // --- STATE ---
-  const [rawData, setRawData] = useState(() => safeGet(LS_RAW) || INITIAL_EXCEL_DATA);
-  const [dataSource, setDataSource] = useState<DataSource>(() => (safeGet(LS_RAW) ? 'CACHE' : 'SAMPLE'));
+  const [rawData, setRawData] = useState(() => safeGet(LS_RAW) || '');
+  const [dataSource, setDataSource] = useState<DataSource>(() => (safeGet(LS_RAW) ? 'CACHE' : 'NONE'));
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [summary, setSummary] = useState<SummaryRow[] | null>(null);
+  const [summaryError, setSummaryError] = useState(false);
   const [activeHeatmap, setActiveHeatmap] = useState<'CURRENT' | 'PREVIOUS' | null>(null);
   const [insightNumber, setInsightNumber] = useState<NumberInsight | null>(null);
   const [strategyMode, setStrategyMode] = useState<Exclude<StrategyId, 'RANDOM_10'>>('COMBINATORIAL_10');
@@ -102,17 +79,44 @@ const Mega645AnalyzerV10 = () => {
   // --- NGUỒN DỮ LIỆU DUY NHẤT: Google Sheets (DATA_MEGA) ---
   // localStorage chỉ là cache để mở app nhanh/offline. Firestore KHÔNG còn lưu rawData
   // (tránh việc 3 nguồn ghi đè lẫn nhau).
-  useEffect(() => {
-    let cancelled = false;
-    fetchDraws(60)
-      .then(draws => {
-        if (cancelled || draws.length === 0) return;
-        setRawData(draws.map(formatDrawLine).join('\n'));
+  const refreshData = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const draws = await fetchDraws(60);
+      if (draws.length > 0) {
+        const text = draws.map(formatDrawLine).join('\n');
+        setRawData(prev => (prev === text ? prev : text)); // không đổi nếu không có kỳ mới
         setDataSource('SHEETS');
-      })
-      .catch(err => console.warn('Không tải được Google Sheets, dùng dữ liệu cache/mẫu:', err));
-    return () => { cancelled = true; };
+        setLoadError(false);
+        setLastUpdated(new Date());
+      }
+    } catch (err) {
+      console.warn('Không tải được Google Sheets:', err);
+      setLoadError(true);
+    } finally {
+      setRefreshing(false);
+    }
   }, []);
+
+  // Tự cập nhật kết quả: khi mở web, mỗi 5 phút, và mỗi khi quay lại tab.
+  // Có kỳ mới => rawData đổi => toàn bộ chiến lược tự sinh lại (useMemo). Dự đoán được ghi lên Sheets
+  // bởi job định kỳ trên GitHub Actions (tools/predict.ts), không còn phụ thuộc việc có ai mở web.
+  useEffect(() => {
+    refreshData();
+    const timer = setInterval(refreshData, REFRESH_MS);
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshData(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refreshData]);
+
+  const openReport = () => {
+    setShowReport(true);
+    setSummaryError(false);
+    fetchSummary().then(setSummary).catch(() => setSummaryError(true));
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => safeSet(LS_RAW, rawData), 500);
@@ -166,39 +170,12 @@ const Mega645AnalyzerV10 = () => {
   const prevFrequency = analysis.prevFrequency;
   const selectedPool = analysis.pool;
   const calculateTicketHealth = analysis.health;
-  const generatedMatrix = analysis.strategies.WHEEL;
-  const balancedMatrix = analysis.strategies.BALANCED;
-  const reverseWheelMatrix = analysis.strategies.REVERSE_WHEEL_8;
-  const combinatorialMatrix = analysis.strategies.COMBINATORIAL_10;
+  const activeMatrix = analysis.strategies[strategyMode];
 
   const latestResultStats = useMemo(
     () => (processedData.length > 0 ? calculateTicketHealth(processedData[0].numbers) : null),
     [processedData, calculateTicketHealth],
   );
-
-  // --- TỰ ĐỘNG GHI DỰ ĐOÁN CỦA TẤT CẢ CHIẾN LƯỢC LÊN DU_DOAN_LOG ---
-  // Chỉ chạy khi dữ liệu đến từ Google Sheets (không đẩy dự đoán dựa trên dữ liệu mẫu/cache),
-  // mỗi kỳ chỉ đẩy 1 lần / thiết bị; server chống trùng thêm 1 lớp nữa.
-  useEffect(() => {
-    if (dataSource !== 'SHEETS') return;
-    const basedOn = normalizeDate(processedData[0]?.date ?? '');
-    if (!basedOn || safeGet(LS_LAST_PREDICTION_SYNC) === basedOn) return;
-
-    const payload: Record<string, number[][]> = {};
-    (Object.keys(analysis.strategies) as StrategyId[]).forEach(id => {
-      const tickets = analysis.strategies[id].map(t => t.numbers);
-      if (tickets.length > 0) payload[id] = tickets;
-    });
-    if (Object.keys(payload).length === 0) return;
-
-    safeSet(LS_LAST_PREDICTION_SYNC, basedOn);
-    logPredictions(basedOn, payload)
-      .then(() => console.log(`✅ Đã ghi dự đoán (${Object.keys(payload).join(', ')}) cho kỳ sau ${basedOn}`))
-      .catch(err => {
-        safeSet(LS_LAST_PREDICTION_SYNC, null);
-        console.error('Lỗi ghi dự đoán:', err);
-      });
-  }, [dataSource, processedData, analysis]);
 
   const handleHardReset = async () => {
     if (!window.confirm('Xóa cache trên máy này và bỏ trạng thái nuôi vé? (Dữ liệu kỳ quay sẽ tải lại từ Google Sheets)')) return;
@@ -312,14 +289,6 @@ const Mega645AnalyzerV10 = () => {
 
   // --- HANDLERS ---
   const handleLock = () => {
-    const activeMatrix =
-      strategyMode === 'COMBINATORIAL_10'
-        ? combinatorialMatrix
-        : strategyMode === 'REVERSE_WHEEL_8'
-        ? reverseWheelMatrix
-        : strategyMode === 'WHEEL'
-        ? generatedMatrix
-        : balancedMatrix;
     setLockedMatrix(activeMatrix);
     setCurrentDay(1);
   };
@@ -433,11 +402,35 @@ const Mega645AnalyzerV10 = () => {
             <h1 className="text-base font-bold text-emerald-500 sm:hidden">
               Mega 6/45 Pro
             </h1>
-            <p className="text-[10px] text-slate-500 font-mono hidden sm:block">Full Screen & Mobile Optimized</p>
+            <p className="text-[10px] text-slate-500 font-mono hidden sm:block">Thống kê · không tăng xác suất trúng</p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 md:gap-4">
+
+          {/* --- TRẠNG THÁI DỮ LIỆU + LÀM MỚI + BÁO CÁO --- */}
+          <div className="hidden lg:flex flex-col items-end text-[10px] font-mono text-slate-500 leading-tight">
+            <span className={loadError ? 'text-amber-400' : ''}>
+              {dataSource === 'SHEETS' ? 'Google Sheets' : dataSource === 'CACHE' ? 'Bộ nhớ đệm' : 'Chưa có dữ liệu'}
+              {lastUpdated ? ` · ${lastUpdated.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : ''}
+            </span>
+            <span>Kỳ mới nhất: {processedData[0]?.date ?? '—'}</span>
+          </div>
+          <button
+            onClick={refreshData}
+            disabled={refreshing}
+            className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border border-slate-600 text-xs flex items-center gap-1 transition-colors disabled:opacity-50"
+            title="Tải lại kết quả mới nhất từ Google Sheets (web cũng tự làm mới mỗi 5 phút)"
+          >
+            <RotateCcw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} /> Làm mới
+          </button>
+          <button
+            onClick={openReport}
+            className="px-2 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded border border-sky-500 text-xs flex items-center gap-1 transition-colors"
+            title="Báo cáo đối soát các chiến lược (từ Google Sheets)"
+          >
+            <BarChart3 className="w-3 h-3" /> Báo cáo
+          </button>
 
           {/* --- NEW CONTROLS AREA --- */}
           <div className="flex items-center gap-2">
@@ -497,6 +490,17 @@ const Mega645AnalyzerV10 = () => {
           </div>
         </div>
       </header>
+
+      {processedData.length === 0 && (
+        <div className="flex-none bg-amber-900/30 border-b border-amber-700/50 text-amber-200 text-xs px-4 py-2 flex items-center justify-between gap-3">
+          <span>
+            {loadError
+              ? 'Chưa tải được dữ liệu từ Google Sheets. Web không dùng số mẫu: các chiến lược sẽ trống cho đến khi có dữ liệu thật.'
+              : 'Đang tải kết quả từ Google Sheets…'}
+          </span>
+          <button onClick={refreshData} className="px-2 py-0.5 bg-amber-700 hover:bg-amber-600 rounded text-white font-bold">Thử lại</button>
+        </div>
+      )}
 
       {/* --- MAIN CONTENT --- */}
       <main className="flex-1 flex flex-col md:flex-row overflow-hidden">
@@ -614,7 +618,7 @@ const Mega645AnalyzerV10 = () => {
               <div className="flex justify-between items-center flex-none">
                 <h2 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                   POOL 10
-                  <span className="text-[9px] font-normal text-slate-500 normal-case">(Tối ưu)</span>
+                  <span className="text-[9px] font-normal text-slate-500 normal-case">(rổ 10 số theo tần suất)</span>
                 </h2>
                 <div className="flex gap-2 text-[8px] font-bold bg-slate-900/80 px-1.5 py-0.5 rounded border border-slate-800 shadow-sm">
                   <span className="flex items-center gap-1 text-red-500"><Flame className="w-2.5 h-2.5" /> HOT</span>
@@ -739,7 +743,7 @@ const Mega645AnalyzerV10 = () => {
               </div>
 
               {/* STRATEGY TOGGLE */}
-              <div className="flex bg-slate-900 border-b border-slate-800 p-1 gap-1">
+              <div className="flex flex-wrap bg-slate-900 border-b border-slate-800 p-1 gap-1">
                 <button
                   onClick={() => setStrategyMode('WHEEL')}
                   className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all ${strategyMode === 'WHEEL' ? 'bg-amber-600 text-white shadow' : 'text-slate-500 hover:text-slate-300'}`}
@@ -750,12 +754,12 @@ const Mega645AnalyzerV10 = () => {
                   onClick={() => setStrategyMode('BALANCED')}
                   className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all ${strategyMode === 'BALANCED' ? 'bg-purple-600 text-white shadow' : 'text-slate-500 hover:text-slate-300'}`}
                 >
-                  M.Trận Cân Bằng
+                  Số Cố Định
                 </button>
                 <button
                   onClick={() => setStrategyMode('REVERSE_WHEEL_8')}
                   className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all flex items-center justify-center gap-1 ${strategyMode === 'REVERSE_WHEEL_8' ? 'bg-rose-600 text-white shadow ring-1 ring-rose-400' : 'text-slate-500 hover:text-slate-300'}`}
-                  title="Đánh Ngược X-1/X+1 + Tách Cặp Neo + Bẫy Mật Độ (Loại 50% Hot)"
+                  title="Loại 22 số xuất hiện nhiều nhất, chọn số ±1 ở nửa lạnh + 2 số neo. Không tăng xác suất trúng."
                 >
                   <Flame className="w-3 h-3" /> Đánh Ngược
                 </button>
@@ -766,11 +770,29 @@ const Mega645AnalyzerV10 = () => {
                       ? 'bg-emerald-600 text-white shadow ring-1 ring-emerald-400'
                       : 'text-slate-500 hover:text-slate-300'
                   }`}
-                  title="Lọc Tổ Hợp 10 Quy Luật + Bao Thu Gọn 30 Vé Phủ Hamming"
+                  title="Lọc 10 quy luật cân đối + bao thu gọn 30 vé (hai vé trùng nhau tối đa 3–4 số). Không tăng xác suất trúng."
                 >
                   <Zap className="w-3 h-3" /> 10 Quy Luật (30 Vé)
                 </button>
+                <button
+                  onClick={() => setStrategyMode('AVOID_POPULAR')}
+                  className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all ${strategyMode === 'AVOID_POPULAR' ? 'bg-sky-600 text-white shadow ring-1 ring-sky-400' : 'text-slate-500 hover:text-slate-300'}`}
+                  title="Không tăng xác suất trúng. Chỉ giúp ít bị chia Jackpot nếu trúng: tránh ngày sinh, số may mắn, dãy liền kề."
+                >
+                  Tránh Số Phổ Biến
+                </button>
+                <button
+                  onClick={() => setStrategyMode('EXP_TREND_DOWN')}
+                  className={`flex-1 py-1 text-[9px] uppercase font-bold rounded transition-all ${strategyMode === 'EXP_TREND_DOWN' ? 'bg-slate-600 text-white shadow ring-1 ring-slate-400' : 'text-slate-500 hover:text-slate-300'}`}
+                  title="THỬ NGHIỆM: backtest 8 năm không khác ngẫu nhiên. Sheet sẽ so với nhóm đối chứng."
+                >
+                  Thử Nghiệm
+                </button>
               </div>
+
+              <p className="flex-none px-3 py-1.5 text-[10px] leading-snug text-slate-500 bg-slate-900/60 border-b border-slate-800">
+                {STRATEGY_NOTES[strategyMode]}
+              </p>
 
               <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin scrollbar-thumb-slate-700 relative">
                 {strategyMode === 'REVERSE_WHEEL_8' && (
@@ -780,14 +802,7 @@ const Mega645AnalyzerV10 = () => {
                 )}
                 
                 <div className="relative z-10 space-y-3">
-                  {(strategyMode === 'COMBINATORIAL_10'
-                    ? combinatorialMatrix
-                    : strategyMode === 'REVERSE_WHEEL_8'
-                    ? reverseWheelMatrix
-                    : strategyMode === 'WHEEL'
-                    ? generatedMatrix
-                    : balancedMatrix
-                  ).map((stats, idx) => (
+                  {activeMatrix.map((stats, idx) => (
                     <TicketRowV10
                       key={idx}
                       stats={stats}
@@ -806,6 +821,51 @@ const Mega645AnalyzerV10 = () => {
         </section>
 
       </main>
+
+      {/* --- BÁO CÁO ĐỐI SOÁT (từ Google Sheets) --- */}
+      {showReport && (
+        <div className="fixed inset-0 z-[100] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowReport(false)}>
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl p-4 w-full max-w-5xl max-h-[90vh] overflow-auto shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-start mb-3 gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-white flex items-center gap-2"><BarChart3 className="w-5 h-5 text-sky-400" /> Báo cáo đối soát — 30 kỳ gần nhất</h3>
+                <p className="text-[11px] text-slate-400 mt-1">Mỗi kỳ, vé dự đoán sau kỳ trước được so với kết quả kỳ kế tiếp. Mức ngẫu nhiên: trung bình 0,8 số trùng/vé.</p>
+              </div>
+              <button onClick={() => setShowReport(false)} className="p-2 bg-slate-800 rounded-full hover:bg-slate-700 text-slate-400"><X className="w-4 h-4" /></button>
+            </div>
+            {summaryError && <p className="text-amber-400 text-sm">Chưa tải được báo cáo (kiểm tra Apps Script đã triển khai bản mới chưa).</p>}
+            {!summary && !summaryError && <p className="text-slate-400 text-sm">Đang tải…</p>}
+            {summary && summary.length === 0 && <p className="text-slate-400 text-sm">Chưa có dự đoán nào được đối soát.</p>}
+            {summary && summary.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs font-mono">
+                  <thead>
+                    <tr className="text-slate-400 text-left border-b border-slate-700">
+                      <th className="py-1 pr-3">Chiến lược</th><th className="pr-3 text-right">Kỳ</th><th className="pr-3 text-right">Vé</th>
+                      <th className="pr-3 text-right">TB trùng</th><th className="pr-3 text-right">3 số</th><th className="pr-3 text-right">4 số</th>
+                      <th className="pr-3 text-right">5 số</th><th className="pr-3 text-right">6 số</th><th className="pr-3 text-right">ROI</th><th>Đánh giá</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.map(r => (
+                      <tr key={r.strategy} className="border-b border-slate-800 text-slate-200">
+                        <td className="py-1 pr-3">{STRATEGY_LABELS[r.strategy as StrategyId] ?? r.strategy}</td>
+                        <td className="pr-3 text-right">{r.draws}</td><td className="pr-3 text-right">{r.tickets}</td>
+                        <td className="pr-3 text-right">{r.avgMatches.toFixed(3)}</td>
+                        <td className="pr-3 text-right">{r.hits?.[3] ?? 0}</td><td className="pr-3 text-right">{r.hits?.[4] ?? 0}</td>
+                        <td className="pr-3 text-right">{r.hits?.[5] ?? 0}</td><td className="pr-3 text-right">{r.hits?.[6] ?? 0}</td>
+                        <td className={`pr-3 text-right ${r.roi < 0 ? 'text-red-400' : 'text-emerald-400'}`}>{(r.roi * 100).toFixed(1)}%</td>
+                        <td className="text-slate-400">{r.verdict}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="text-[10px] text-slate-500 mt-2">Chi tiết từng kỳ và từng vé nằm trong Google Sheets (sheet DOI_SOAT_CUON_CHIEU và DU_DOAN_LOG).</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* --- HEATMAP MODAL --- */}
       {activeHeatmap && (

@@ -1,0 +1,36 @@
+# Vòng lặp tự động: cào kết quả -> sinh dự đoán cho kỳ kế tiếp -> ghi vào Google Sheets.
+# Đối soát với kết quả kỳ sau và báo cáo do Apps Script tự làm (trigger hằng giờ).
+# Lưu ý: workflow có lịch chỉ chạy từ nhánh mặc định (main).
+name: Tự động cập nhật kết quả và sinh dự đoán
+
+on:
+  schedule:
+    # Mega 6/45 quay thứ 4, thứ 6, chủ nhật lúc ~18:00 (giờ VN). Có kết quả ~18:40.
+    # Cron tính theo UTC: 12:20 UTC = 19:20 giờ VN. Chạy 3 lần để dự phòng; chạy lặp vô hại (server chống trùng).
+    - cron: '20 12,13,14 * * 0,3,5'
+    # Dự phòng hằng ngày lúc 09:30 giờ VN, phòng khi lỡ lượt chạy buổi tối
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: auto-predict
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run predict
+        env:
+          SCRIPT_URL: ${{ secrets.SCRIPT_URL }}
+          SHEETS_TOKEN: ${{ secrets.SHEETS_TOKEN }}

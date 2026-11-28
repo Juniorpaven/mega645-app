@@ -80,7 +80,7 @@ export const HealthBadge = ({ score, status }: { score: number, status: string }
   if (status === 'BAD') color = 'bg-red-500';
 
   return (
-    <div className="flex items-center gap-2" title={`Điểm sức khỏe: ${score}/100`}>
+    <div className="flex items-center gap-2" title={`Độ cân đối hình dạng: ${score}/100 (không phải xác suất trúng)`}>
       <div className="w-20 h-2.5 bg-slate-700 rounded-full overflow-hidden">
         <div className={`h-full ${color}`} style={{ width: `${score}%` }}></div>
       </div>

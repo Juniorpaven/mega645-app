@@ -44,15 +44,39 @@ Sau khi cài, menu **🎯 Mega 6/45** xuất hiện trong Sheets với 3 mục: 
 - `GET ?action=draws&limit=60`: trả về `{status:"SUCCESS", data:[{date:"yyyy-mm-dd", numbers:[..6], id}]}`, mới nhất đứng đầu.
 - `GET ?action=summary`: trả về tóm tắt hiệu quả 30 kỳ theo chiến lược, dạng JSON.
 - `POST {action:"LOG_PREDICTIONS", basedOnDate, strategies:{TEN_CHIEN_LUOC:[[6 số], ...]}, token}`
+- `POST {action:"SYNC", token}`: cào kết quả ngay và đối soát (dùng cho job tự động).
 - `POST {action:"ADD_DRAW_RESULT", date, numbers, token}`: dùng cho kỳ nhập tay. Nguồn tự động sẽ ghi đè nếu số chính thức khác.
 - Script vẫn nhận payload cũ `{action:"LOG_PREDICTIONS", targetDate:"Dự đoán sau kỳ X", tickets}`, nên bản app cũ vẫn chạy được.
+
+## Vòng lặp tự động
+
+```
+GitHub Actions (CN/T4/T6 ~19:20 giờ VN, dự phòng 09:30 hằng ngày)
+  1. POST SYNC            -> Apps Script cào kết quả kỳ mới ngay, đối soát vé của kỳ trước, dựng lại báo cáo
+  2. GET draws            -> lấy 60 kỳ gần nhất
+  3. tools/predict.ts     -> sinh vé của mọi chiến lược bằng đúng code của app
+  4. POST LOG_PREDICTIONS -> ghi DU_DOAN_LOG cho kỳ KẾ TIẾP (server chống trùng theo kỳ + chiến lược)
+Kỳ kế tiếp có kết quả -> lặp lại từ bước 1. Trigger hằng giờ của Apps Script là phương án dự phòng cho bước cào.
+```
+
+Cài đặt cho job tự động (GitHub → Settings → Secrets and variables → Actions):
+- `SCRIPT_URL`: URL Web App Apps Script (kết thúc bằng `/exec`).
+- `SHEETS_TOKEN`: trùng với `API_TOKEN` trong Thuộc tính tập lệnh. Nếu chưa đặt `API_TOKEN`, để trống.
+- (nếu dùng token) `VITE_SHEETS_TOKEN`: cùng giá trị, để web build kèm token.
+
+Chạy thử ngay: tab **Actions → Tự động cập nhật kết quả và sinh dự đoán → Run workflow**.
+Workflow có lịch chỉ chạy từ nhánh `main`. Với repo công khai, GitHub tự tắt workflow có lịch sau 60 ngày repo không có hoạt động: lúc đó bấm **Enable workflow**.
 
 ## Cách đọc báo cáo
 
 - **TB số trùng/vé**: một vé ngẫu nhiên trung bình trùng **0,8 số**.
 - **Hệ số so ngẫu nhiên** = TB số trùng / 0,8. Giá trị 1,00 nghĩa là ngang với mua ngẫu nhiên.
-- **Độ lệch z**: tính trên trung bình từng kỳ, vì các kỳ độc lập với nhau, còn các vé trong cùng một bộ bao thì tương quan với nhau.
-  - |z| < 2 nghĩa là chưa có bằng chứng chiến lược khác ngẫu nhiên.
-  - Cần ít nhất 5 kỳ mới tính được; càng nhiều kỳ thì kết luận càng đáng tin.
+- **z so với 0,8** và **z so với RANDOM_10**: tính trên trung bình từng kỳ (các kỳ độc lập, còn vé trong cùng kỳ thì tương quan). z so với RANDOM_10 là so sánh **cặp trên cùng kỳ quay**, nhạy hơn.
+- **Đánh giá** chỉ kết luận khi đủ điều kiện:
+  - tối thiểu **100 kỳ** (`CFG.MIN_DRAWS_VERDICT`); trước đó hiện "Chưa đủ dữ liệu (x/100 kỳ)";
+  - vượt ngưỡng hiệu chỉnh theo số chiến lược đang so sánh (Bonferroni, ví dụ 6 chiến lược cần |z| ≥ 2,64);
+  - chiến lược chọn **sau khi nhìn dữ liệu quá khứ** (`EXP_TREND_DOWN`, `AVOID_POPULAR`) chỉ tính các kỳ sau ngày chốt `CFG.FORWARD_FROM` (26/11/2026).
+- **Vé trùng 0 → 6 số**: số vé theo từng mức trùng; cột 3, 4, 5, 6 là Giải Ba, Nhì, Nhất, Jackpot.
+- **Tiền thưởng** đã trừ thuế 10% phần vượt 10 triệu mỗi lần trúng (`CFG.TAX_ENABLED`; chỉ ảnh hưởng Jackpot).
 - **Dòng LÝ THUYẾT**: kỳ vọng toán học của 1 vé 10.000đ là khoảng 1.370đ tiền thưởng, chưa tính Jackpot (ROI khoảng −86%).
 - **RANDOM_10** là nhóm đối chứng do app sinh ngẫu nhiên mỗi kỳ, dùng để so sánh trên cùng các kỳ quay.

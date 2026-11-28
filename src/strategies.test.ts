@@ -6,10 +6,12 @@ import {
   parseDrawLine,
   poolHistoryOf,
   selectPool,
+  EXCLUDED_NUMBERS,
   frequencyOf,
   parseDraws,
 } from './strategies';
-import { validateTicket10Rules, generateAbbreviatedWheel } from './Mega645FilterEngine';
+import { validateTicket10Rules, generateAbbreviatedWheel, MAX_WHEEL_POOL } from './Mega645FilterEngine';
+import { STRATEGY_NOTES, STRATEGY_LABELS } from './strategies';
 
 // 40 kỳ thật (DATA_MEGA, mới nhất đứng đầu)
 const LINES = `2026-11-18 06 18 20 27 29 32
@@ -81,12 +83,26 @@ describe('analyze', () => {
   });
 
   it('mọi chiến lược đều sinh vé hợp lệ, không trùng lặp', () => {
-    const expected = { WHEEL: 10, BALANCED: 15, REVERSE_WHEEL_8: 4, COMBINATORIAL_10: 30, RANDOM_10: 10 };
+    const expected = { WHEEL: 10, BALANCED: 15, REVERSE_WHEEL_8: 4, COMBINATORIAL_10: 30, AVOID_POPULAR: 10, EXP_TREND_DOWN: 10, RANDOM_10: 10 };
     for (const [id, count] of Object.entries(expected)) {
       const tickets = result.strategies[id as keyof typeof expected].map(t => t.numbers);
       expect(tickets, id).toHaveLength(count);
       tickets.forEach(t => expect(isValidTicket(t), `${id}: ${t}`).toBe(true));
       expect(new Set(tickets.map(t => t.join('-'))).size, id).toBe(count);
+    }
+  });
+
+  it('không vé nào chứa 11, 22, 33, 44', () => {
+    expect(EXCLUDED_NUMBERS).toEqual([11, 22, 33, 44]);
+    // thử nhiều bộ dữ liệu khác nhau để các nhánh ngẫu nhiên đều được chạy
+    for (let shift = 0; shift < 8; shift++) {
+      const r = analyze(LINES.slice(shift));
+      for (const [id, tickets] of Object.entries(r.strategies)) {
+        tickets.forEach(t => {
+          EXCLUDED_NUMBERS.forEach(n => expect(t.numbers.includes(n), `${id}: ${t.numbers}`).toBe(false));
+        });
+      }
+      r.pool.forEach(p => expect(EXCLUDED_NUMBERS.includes(p.num)).toBe(false));
     }
   });
 
@@ -98,6 +114,17 @@ describe('analyze', () => {
   it('dữ liệu mới => bộ vé ngẫu nhiên thay đổi', () => {
     const next = analyze(['2026-11-20 01 02 03 04 05 06', ...LINES]);
     expect(next.strategies.RANDOM_10).not.toEqual(result.strategies.RANDOM_10);
+  });
+
+  it('Tránh số phổ biến: ít số ≤31 hơn nhóm ngẫu nhiên, không có dãy liền kề', () => {
+    const avg = (ts: { numbers: number[] }[]) => ts.reduce((s, t) => s + t.numbers.filter(n => n <= 31).length, 0) / ts.length;
+    expect(avg(result.strategies.AVOID_POPULAR)).toBeLessThan(avg(result.strategies.RANDOM_10));
+    const consecutive = result.strategies.AVOID_POPULAR.filter(t => t.consecutive).length;
+    expect(consecutive).toBeLessThanOrEqual(2);
+  });
+
+  it('Thử nghiệm xu hướng giảm cần ≥ 20 kỳ', () => {
+    expect(analyze(LINES.slice(0, 15)).strategies.EXP_TREND_DOWN).toEqual([]);
   });
 
   it('dữ liệu rỗng không lỗi', () => {
@@ -142,5 +169,26 @@ describe('rng', () => {
     const a = createRng('x');
     const b = createRng('x');
     expect([a(), a(), a()]).toEqual([b(), b(), b()]);
+  });
+});
+
+describe('an toàn dữ liệu & mô tả', () => {
+  it('không còn dữ liệu mẫu: không có dữ liệu thì không có vé', () => {
+    const r = analyze(['']);
+    Object.values(r.strategies).forEach(tickets => expect(tickets).toEqual([]));
+    expect(r.pool).toEqual([]);
+  });
+
+  it('bao thu gọn từ chối rổ quá lớn (tránh cắt lệch về số nhỏ)', () => {
+    const pool = Array.from({ length: MAX_WHEEL_POOL + 1 }, (_, i) => i + 1);
+    expect(() => generateAbbreviatedWheel(pool, 30)).toThrow();
+  });
+
+  it('mọi chiến lược đều có mô tả và nhãn; BALANCED gọi là số cố định', () => {
+    Object.keys(STRATEGY_NOTES).forEach(id => {
+      expect(STRATEGY_NOTES[id as keyof typeof STRATEGY_NOTES].length).toBeGreaterThan(20);
+      expect(STRATEGY_LABELS[id as keyof typeof STRATEGY_LABELS]).toBeTruthy();
+    });
+    expect(STRATEGY_LABELS.BALANCED).toContain('số cố định');
   });
 });

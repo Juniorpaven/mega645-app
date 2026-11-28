@@ -4,18 +4,19 @@
 
 > ⚠️ Xổ số là ngẫu nhiên. Các bộ lọc (tần suất, nóng/lạnh, tổng, AC, …) **không làm tăng xác suất trúng**, chúng chỉ quyết định bạn mua *những bộ số nào*. Sheet `DOI_SOAT_CUON_CHIEU` có nhóm đối chứng ngẫu nhiên để bạn tự kiểm chứng điều này bằng dữ liệu thật.
 
-## Kiến trúc
+## Kiến trúc và vòng lặp tự động
 
 ```
-Vietlott ──(Apps Script cào mỗi giờ)──► Google Sheets AUTO_DATA_MEGA
-                                         ├─ DATA_MEGA            (nguồn dữ liệu DUY NHẤT)
-                                         ├─ DU_DOAN_LOG          (vé dự đoán của mọi chiến lược)
-                                         └─ DOI_SOAT_CUON_CHIEU  (báo cáo hiệu quả)
-                                                 ▲   │ GET 60 kỳ
-                                    POST dự đoán │   ▼
-                                     React app (Firebase Hosting)
-                                         └─ Firestore: chỉ lưu trạng thái "nuôi vé" (lockedMatrix, currentDay)
+Vietlott ──► Apps Script (cào mỗi giờ + khi job gọi SYNC) ──► Google Sheets AUTO_DATA_MEGA
+                                                               ├─ DATA_MEGA            (nguồn dữ liệu DUY NHẤT)
+                                                               ├─ DU_DOAN_LOG          (vé dự đoán của mọi chiến lược)
+                                                               └─ DOI_SOAT_CUON_CHIEU  (báo cáo: trùng 0–6 số, ROI, so với nhóm ngẫu nhiên)
+GitHub Actions (CN/T4/T6 ~19:20) ─ tools/predict.ts: SYNC ► lấy 60 kỳ ► sinh vé bằng src/strategies.ts ► ghi DU_DOAN_LOG
+Web (Firebase Hosting): tự làm mới kết quả mỗi 5 phút, hiển thị vé theo thuật toán, có cửa sổ "Báo cáo"
+Firestore: chỉ lưu trạng thái "nuôi vé" (lockedMatrix, currentDay)
 ```
+
+Mỗi kỳ: kết quả mới về → Apps Script đối soát vé của kỳ trước với kết quả đó → báo cáo cập nhật → job sinh dự đoán cho kỳ kế tiếp → lặp lại.
 
 | Thư mục / file | Vai trò |
 |---|---|
@@ -23,6 +24,8 @@ Vietlott ──(Apps Script cào mỗi giờ)──► Google Sheets AUTO_DATA_M
 | `src/Mega645FilterEngine.ts` | Bộ lọc 10 quy luật và thuật toán bao thu gọn. |
 | `src/sheetsApi.ts` | Client gọi Apps Script. |
 | `src/components.tsx` | Các component hiển thị. |
+| `tools/predict.ts` | Job tự động sinh dự đoán và ghi vào Sheets (`npm run predict`, chạy bởi `.github/workflows/auto-predict.yml`). |
+| `tools/e2e/` | Chạy thử cả vòng lặp ở máy bằng bản giả lập Google Sheets. |
 | `apps-script/` | Mã nguồn Apps Script cho file Sheets. Xem [hướng dẫn cài](apps-script/README.md). |
 
 Các chiến lược được ghi vào sheet:
@@ -30,10 +33,14 @@ Các chiến lược được ghi vào sheet:
 | Mã | Nội dung |
 |---|---|
 | `COMBINATORIAL_10` | 10 quy luật + bao thu gọn, 30 vé |
-| `BALANCED` | Cân bằng, 15 vé |
+| `BALANCED` | Hệ thống số cố định (41–45, đuôi 3/8, số nhỏ), 15 vé |
 | `WHEEL` | Bao 10 số, 10 vé |
 | `REVERSE_WHEEL_8` | Bao ngược 8 số, 4 vé |
+| `AVOID_POPULAR` | Tránh số phổ biến, 10 vé. **Không tăng xác suất trúng**, chỉ giảm khả năng phải chia Jackpot |
+| `EXP_TREND_DOWN` | Thử nghiệm: xu hướng giảm 10/50 kỳ, 10 vé. Backtest 8 năm không khác ngẫu nhiên, chỉ để theo dõi so với nhóm đối chứng |
 | `RANDOM_10` | Đối chứng ngẫu nhiên, 10 vé |
+
+> Các số 11, 22, 33, 44 bị loại khỏi mọi bộ vé (`EXCLUDED_NUMBERS` trong `src/strategies.ts`), nhưng vẫn được tính trong thống kê tần suất.
 
 ## Chạy ở máy
 
@@ -54,6 +61,7 @@ VITE_SHEETS_TOKEN=<trùng với API_TOKEN trong Apps Script>
 
 ## Triển khai
 
+- **Job tự động:** thêm GitHub Secret `SCRIPT_URL` (và `SHEETS_TOKEN` nếu dùng token). Xem [apps-script/README.md](apps-script/README.md#vòng-lặp-tự-động).
 - **Web app:** push lên `main`, GitHub Actions sẽ chạy lint, test, build rồi deploy lên Firebase Hosting.
   - Có thể thêm các secret `VITE_GOOGLE_SCRIPT_URL` và `VITE_SHEETS_TOKEN` nếu dùng.
 - **Firestore rules:** workflow không deploy rules, cần chạy tay bằng lệnh `firebase deploy --only firestore:rules`.

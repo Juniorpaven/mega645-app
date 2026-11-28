@@ -13,14 +13,33 @@ export const TOTAL_NUMBERS = 45;
 export const ANALYSIS_WINDOW = 30;
 export const DOUBLE_NUMBERS = [11, 22, 33, 44];
 
-export type StrategyId = 'WHEEL' | 'BALANCED' | 'REVERSE_WHEEL_8' | 'COMBINATORIAL_10' | 'RANDOM_10';
+/** Các số bị loại khỏi MỌI bộ vé do app sinh ra (vẫn được tính trong thống kê tần suất). */
+export const EXCLUDED_NUMBERS: readonly number[] = DOUBLE_NUMBERS;
+export const isAllowed = (n: number) => !EXCLUDED_NUMBERS.includes(n);
+export const ticketIsAllowed = (nums: number[]) => nums.every(isAllowed);
+
+export type StrategyId =
+  | 'WHEEL' | 'BALANCED' | 'REVERSE_WHEEL_8' | 'COMBINATORIAL_10'
+  | 'AVOID_POPULAR' | 'EXP_TREND_DOWN' | 'RANDOM_10';
 
 export const STRATEGY_LABELS: Record<StrategyId, string> = {
   WHEEL: 'Bao 10 số (10 vé)',
-  BALANCED: 'Cân bằng (15 vé)',
+  BALANCED: 'Hệ thống số cố định (15 vé)',
   REVERSE_WHEEL_8: 'Bao ngược 8 số (4 vé)',
   COMBINATORIAL_10: '10 quy luật (30 vé)',
+  AVOID_POPULAR: 'Tránh số phổ biến (10 vé)',
+  EXP_TREND_DOWN: 'Thử nghiệm: xu hướng giảm (10 vé)',
   RANDOM_10: 'Đối chứng ngẫu nhiên (10 vé)',
+};
+
+/** Mô tả ngắn hiển thị trên web: nói rõ chiến lược làm gì và KHÔNG làm gì. */
+export const STRATEGY_NOTES: Record<Exclude<StrategyId, 'RANDOM_10'>, string> = {
+  WHEEL: 'Bao 10 số (4 nóng, 4 ấm, 2 lạnh) theo khuôn 10 vé. Khuôn bao chỉ phân phối số bạn đã chọn, không tăng xác suất trúng.',
+  BALANCED: 'Hệ thống SỐ CỐ ĐỊNH (41–45, đuôi 3/8, số nhỏ 1–19), không dựa trên dữ liệu kỳ quay. Đây là ý tưởng của người dùng, được theo dõi như một chiến lược.',
+  REVERSE_WHEEL_8: 'Loại 22 số xuất hiện nhiều nhất, lấy số ±1 ở nửa lạnh cùng 2 số neo, bao 4 vé. Không tăng xác suất trúng.',
+  COMBINATORIAL_10: 'Lọc 10 quy luật cân đối hình dạng rồi bao 30 vé. Backtest cho thấy bộ lọc không chọn trúng bộ thật hơn bộ ngẫu nhiên.',
+  AVOID_POPULAR: 'Ưu tiên số lớn, tránh ngày sinh/số may mắn/dãy liền kề. KHÔNG tăng xác suất trúng, chỉ giảm khả năng phải chia Jackpot.',
+  EXP_TREND_DOWN: 'THỬ NGHIỆM: 10 số có tần suất 10 kỳ gần nhất thấp hơn 50 kỳ. Backtest 8 năm không khác ngẫu nhiên; chỉ theo dõi so với nhóm ngẫu nhiên.',
 };
 
 export type Draw = { date: string; numbers: number[] };
@@ -127,7 +146,7 @@ const sortByFrequency = (freq: Record<number, number>) =>
 
 /** Rổ 10 số: 4 HOT, 4 WARM (giữa bảng), 2 COLD */
 export const selectPool = (freq: Record<number, number>): PoolItem[] => {
-  const arr = sortByFrequency(freq);
+  const arr = sortByFrequency(freq).filter(i => isAllowed(i.num));
   if (arr.length === 0) return [];
   const hot = arr.slice(0, 4).map(i => i.num);
   const midStart = Math.max(0, Math.floor(arr.length / 2) - 2);
@@ -149,7 +168,7 @@ export const selectPool = (freq: Record<number, number>): PoolItem[] => {
 };
 
 // ---------------------------------------------------------------------------
-// Chấm điểm sức khoẻ vé (dựa trên 10 quy luật)
+// Chấm 'độ cân đối hình dạng' của vé (dựa trên 10 quy luật). KHÔNG phải xác suất trúng.
 // ---------------------------------------------------------------------------
 export const makeHealthCalculator = (lastDraw: number[], freq: Record<number, number>) => {
   const strat = getTemperatureStratification(freq);
@@ -199,10 +218,12 @@ export const wheelStrategy = (pool: PoolItem[], health: HealthFn): TicketStats[]
 };
 
 // ---------------------------------------------------------------------------
-// CHIẾN LƯỢC 2: Cân bằng (đầu 4 + đuôi 3/8 + cặp liền kề + số nhỏ)
+// CHIẾN LƯỢC 2: Hệ thống số cố định (mã BALANCED — giữ mã cũ để không đứt dữ liệu theo dõi).
+// Dùng danh sách số CỐ ĐỊNH bên dưới, không phụ thuộc dữ liệu kỳ quay. Nếu đổi các hằng số này,
+// hãy tạo mã chiến lược MỚI (ví dụ BALANCED_V2) để không làm lẫn kết quả theo dõi cũ.
 // ---------------------------------------------------------------------------
 const isBalancedValid = (nums: number[]) => {
-  if (new Set(nums).size !== 6) return false;
+  if (new Set(nums).size !== 6 || !ticketIsAllowed(nums)) return false;
   const sum = nums.reduce((a, b) => a + b, 0);
   if (sum < 130 || sum > 170) return false;
   const evens = nums.filter(n => n % 2 === 0).length;
@@ -226,9 +247,9 @@ const isBalancedValid = (nums: number[]) => {
 export const balancedStrategy = (health: HealthFn, rng: Rng, count = 15): TicketStats[] => {
   const HEAD_4_POOL = [41, 42, 43, 45];
   const TAIL_3_8_PRIORITY = [28, 23, 13, 18];
-  const TAIL_3_8_POOL = [3, 13, 23, 33, 8, 18, 28, 38];
+  const TAIL_3_8_POOL = [3, 13, 23, 8, 18, 28, 38];
   const FILLERS_PRIORITY = [2, 9, 10, 14, 17];
-  const FILLERS_POOL = Array.from({ length: 19 }, (_, i) => i + 1);
+  const FILLERS_POOL = Array.from({ length: 19 }, (_, i) => i + 1).filter(isAllowed);
 
   const results: TicketStats[] = [];
   const seen = new Set<string>();
@@ -252,7 +273,7 @@ export const balancedStrategy = (health: HealthFn, rng: Rng, count = 15): Ticket
     const hasAdj = current.some((n, i) => i > 0 && n === current[i - 1] + 1);
     if (!hasAdj) {
       const base = pick(current, rng);
-      const opts = [base + 1, base - 1].filter(n => n >= 1 && n <= 45 && !current.includes(n));
+      const opts = [base + 1, base - 1].filter(n => n >= 1 && n <= 45 && isAllowed(n) && !current.includes(n));
       if (opts.length > 0) current.push(pick(opts, rng));
     }
 
@@ -275,7 +296,7 @@ export const balancedStrategy = (health: HealthFn, rng: Rng, count = 15): Ticket
 };
 
 // ---------------------------------------------------------------------------
-// CHIẾN LƯỢC 3: Bao ngược 8 số (cặp neo + tịnh tiến ±1 trong vùng trung vị)
+// CHIẾN LƯỢC 3: Bao ngược 8 số (cặp neo + tịnh tiến ±1 trong nửa lạnh)
 // ---------------------------------------------------------------------------
 export const reverseWheel8Strategy = (
   freq: Record<number, number>,
@@ -285,7 +306,8 @@ export const reverseWheel8Strategy = (
 ): TicketStats[] => {
   if (pool.length < 5) return [];
   const arr = sortByFrequency(freq);
-  const medianPool = arr.slice(22).map(f => f.num); // loại 22 số nóng nhất
+  // Bỏ 22 số xuất hiện nhiều nhất, giữ 23 số ÍT xuất hiện nhất (nửa lạnh) — không phải 'trung vị'.
+  const coldHalfPool = arr.slice(22).map(f => f.num).filter(isAllowed);
 
   const byFreq = [...pool].sort((a, b) => b.count - a.count);
   const A = byFreq[0].num;
@@ -293,18 +315,20 @@ export const reverseWheel8Strategy = (
 
   const derived = new Set<number>();
   [byFreq[2].num, byFreq[3].num, byFreq[4].num].forEach(x => {
-    derived.add(x - 1 < 1 ? 45 : x - 1);
-    derived.add(x + 1 > 45 ? 1 : x + 1);
+    const down = x - 1 < 1 ? 45 : x - 1;
+    const up = x + 1 > 45 ? 1 : x + 1;
+    if (isAllowed(down)) derived.add(down);
+    if (isAllowed(up)) derived.add(up);
   });
 
   const six: number[] = [];
   for (const n of derived) {
-    if (n !== A && n !== B && medianPool.includes(n) && !six.includes(n)) six.push(n);
+    if (n !== A && n !== B && coldHalfPool.includes(n) && !six.includes(n)) six.push(n);
   }
-  const candidates = shuffle(medianPool.filter(n => n !== A && n !== B && !six.includes(n)), rng);
+  const candidates = shuffle(coldHalfPool.filter(n => n !== A && n !== B && !six.includes(n)), rng);
   while (six.length < 6 && candidates.length > 0) six.push(candidates.shift()!);
   for (let fb = 1; six.length < 6 && fb <= 45; fb++) {
-    if (!six.includes(fb) && fb !== A && fb !== B) six.push(fb);
+    if (isAllowed(fb) && !six.includes(fb) && fb !== A && fb !== B) six.push(fb);
   }
 
   six.sort((a, b) => a - b);
@@ -341,16 +365,83 @@ export const combinatorial10Strategy = (
     ...lastDraw.slice(0, 2),
     ...strat.hot,
     ...strat.warm,
-  ])).slice(0, 15).sort((a, b) => a - b);
+  ])).filter(isAllowed).slice(0, 15).sort((a, b) => a - b);
 
   return generateAbbreviatedWheel(poolK, targetTickets, lastDraw, strat).map(t => health(t.numbers));
+};
+
+// ---------------------------------------------------------------------------
+// CHIẾN LƯỢC 5: Tránh số phổ biến
+// Không tăng xác suất trúng. Mục tiêu duy nhất: nếu trúng Jackpot thì ít người cùng trúng để chia.
+// Người chơi hay chọn ngày/tháng sinh (1-31), số 7, dãy liền kề, cấp số cộng => các bộ đó bị trừ điểm.
+// ---------------------------------------------------------------------------
+const LUCKY_NUMBERS = [3, 7, 8, 9];
+
+const popularityScore = (ticket: number[]): number => {
+  const t = [...ticket].sort((a, b) => a - b);
+  let score = 0;
+  t.forEach(n => {
+    score += n <= 12 ? 3 : n <= 31 ? 2 : 0.5; // tháng sinh > ngày sinh > phần còn lại
+    if (LUCKY_NUMBERS.includes(n)) score += 1;
+  });
+  for (let i = 1; i < 6; i++) if (t[i] === t[i - 1] + 1) score += 4; // cặp liền kề
+  const d = t[1] - t[0];
+  if (t.every((n, i) => i === 0 || n - t[i - 1] === d)) score += 10; // cấp số cộng
+  const sameRowOrCol = new Set(t.map(n => (n - 1) % 7)).size <= 2; // dồn cột trên phiếu 7 cột
+  if (sameRowOrCol) score += 4;
+  return score;
+};
+
+export const avoidPopularStrategy = (health: HealthFn, rng: Rng, count = 10): TicketStats[] => {
+  const nums = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1).filter(isAllowed);
+  const seen = new Set<string>();
+  const cands: { t: number[]; s: number }[] = [];
+  for (let i = 0; i < 30000; i++) {
+    const t = shuffle(nums, rng).slice(0, 6).sort((a, b) => a - b);
+    const sig = t.join('-');
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    cands.push({ t, s: popularityScore(t) });
+  }
+  cands.sort((a, b) => a.s - b.s || (a.t.join('-') < b.t.join('-') ? -1 : 1));
+
+  const picked: number[][] = [];
+  for (const maxOverlap of [3, 4, 5]) { // nới dần nếu chưa đủ vé
+    for (const c of cands) {
+      if (picked.length >= count) break;
+      if (picked.some(p => p.join('-') === c.t.join('-'))) continue;
+      if (picked.every(p => p.filter(n => c.t.includes(n)).length <= maxOverlap)) picked.push(c.t);
+    }
+    if (picked.length >= count) break;
+  }
+  return picked.map(t => health(t));
+};
+
+// ---------------------------------------------------------------------------
+// CHIẾN LƯỢC 6 (THỬ NGHIỆM): xu hướng giảm
+// Rổ 10 số có tần suất 10 kỳ gần nhất thấp hơn nhiều so với 50 kỳ gần nhất, rồi bao theo khuôn 10 vé.
+// Backtest 8 năm: KHÔNG khác ngẫu nhiên. Chỉ để Google Sheets theo dõi so với nhóm đối chứng.
+// ---------------------------------------------------------------------------
+export const trendDownStrategy = (recentDraws: Draw[], health: HealthFn): TicketStats[] => {
+  if (recentDraws.length < 20) return [];
+  const short = recentDraws.slice(0, 10);
+  const long = recentDraws.slice(0, 50);
+  const cs = frequencyOf(short);
+  const cl = frequencyOf(long);
+  const ranked = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1)
+    .filter(isAllowed)
+    .map(n => ({ n, trend: cs[n] / short.length - cl[n] / long.length }))
+    .sort((a, b) => a.trend - b.trend || a.n - b.n); // xu hướng giảm mạnh nhất trước
+  const pool: PoolItem[] = ranked.slice(0, 10).map(r => ({ num: r.n, count: cs[r.n], type: 'COLD' as const }))
+    .sort((a, b) => a.num - b.num);
+  return wheelStrategy(pool, health);
 };
 
 // ---------------------------------------------------------------------------
 // NHÓM ĐỐI CHỨNG: vé ngẫu nhiên thuần tuý — để so sánh công bằng hiệu quả các chiến lược
 // ---------------------------------------------------------------------------
 export const randomControlStrategy = (health: HealthFn, rng: Rng, count = 10): TicketStats[] => {
-  const all = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1);
+  const all = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1).filter(isAllowed);
   const out: TicketStats[] = [];
   const seen = new Set<string>();
   while (out.length < count) {
@@ -381,16 +472,19 @@ export const analyze = (lines: string[]): AnalysisResult => {
   const prevFrequency = lines.length > 1 ? frequencyOf(parseDraws(lines.slice(1, ANALYSIS_WINDOW + 1))) : {};
   const lastDraw = draws[0]?.numbers ?? [];
   const health = makeHealthCalculator(lastDraw, frequency);
-  const pool = selectPool(frequency);
+  const pool = draws.length > 0 ? selectPool(frequency) : []; // không có dữ liệu thì không có rổ
   const seed = `${draws[0]?.date ?? 'none'}|${lastDraw.join('-')}`;
 
+  const recentDraws = parseDraws(lines.slice(0, 50));
   const strategies: Record<StrategyId, TicketStats[]> = draws.length === 0
-    ? { WHEEL: [], BALANCED: [], REVERSE_WHEEL_8: [], COMBINATORIAL_10: [], RANDOM_10: [] }
+    ? { WHEEL: [], BALANCED: [], REVERSE_WHEEL_8: [], COMBINATORIAL_10: [], AVOID_POPULAR: [], EXP_TREND_DOWN: [], RANDOM_10: [] }
     : {
         WHEEL: wheelStrategy(pool, health),
         BALANCED: balancedStrategy(health, createRng(`${seed}|BALANCED`)),
         REVERSE_WHEEL_8: reverseWheel8Strategy(frequency, pool, health, createRng(`${seed}|RW8`)),
         COMBINATORIAL_10: combinatorial10Strategy(frequency, lastDraw, health),
+        AVOID_POPULAR: avoidPopularStrategy(health, createRng(`${seed}|AVOID`)),
+        EXP_TREND_DOWN: trendDownStrategy(recentDraws, health),
         RANDOM_10: randomControlStrategy(health, createRng(`${seed}|RANDOM`)),
       };
 
