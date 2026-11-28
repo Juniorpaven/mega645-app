@@ -7,6 +7,7 @@ import {
   poolHistoryOf,
   selectPool,
   EXCLUDED_NUMBERS,
+  TICKETS_PER_STRATEGY,
   frequencyOf,
   parseDraws,
 } from './strategies';
@@ -83,7 +84,7 @@ describe('analyze', () => {
   });
 
   it('mọi chiến lược đều sinh vé hợp lệ, không trùng lặp', () => {
-    const expected = { WHEEL: 10, BALANCED: 15, REVERSE_WHEEL_8: 4, COMBINATORIAL_10: 30, AVOID_POPULAR: 10, EXP_TREND_DOWN: 10, RANDOM_10: 10 };
+    const expected = { WHEEL: 30, BALANCED: 30, REVERSE_WHEEL_8: 30, COMBINATORIAL_10: 30, AVOID_POPULAR: 30, EXP_TREND_DOWN: 30, RANDOM_10: 30 };
     for (const [id, count] of Object.entries(expected)) {
       const tickets = result.strategies[id as keyof typeof expected].map(t => t.numbers);
       expect(tickets, id).toHaveLength(count);
@@ -121,6 +122,22 @@ describe('analyze', () => {
     expect(avg(result.strategies.AVOID_POPULAR)).toBeLessThan(avg(result.strategies.RANDOM_10));
     const consecutive = result.strategies.AVOID_POPULAR.filter(t => t.consecutive).length;
     expect(consecutive).toBeLessThanOrEqual(2);
+  });
+
+  it('cùng số vé cho mọi cách đánh (so sánh cùng chi phí)', () => {
+    Object.values(result.strategies).forEach(tickets => expect(tickets).toHaveLength(TICKETS_PER_STRATEGY));
+  });
+
+  it('Bao 10 số: 10 vé khuôn gốc ở đầu và mọi vé chỉ dùng số trong rổ 10', () => {
+    const pool = new Set(result.pool.map(p => p.num));
+    result.strategies.WHEEL.forEach(t => t.numbers.forEach(n => expect(pool.has(n)).toBe(true)));
+  });
+
+  it('Đánh ngược: bao hết rổ 8 số (28 vé) rồi mới nới thêm số', () => {
+    const tickets = result.strategies.REVERSE_WHEEL_8.map(t => t.numbers);
+    const firstNums = new Set(tickets.slice(0, 28).flat());
+    expect(firstNums.size).toBe(8);
+    expect(new Set(tickets.flat()).size).toBe(9);
   });
 
   it('Thử nghiệm xu hướng giảm cần ≥ 20 kỳ', () => {

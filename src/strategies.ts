@@ -22,24 +22,27 @@ export type StrategyId =
   | 'WHEEL' | 'BALANCED' | 'REVERSE_WHEEL_8' | 'COMBINATORIAL_10'
   | 'AVOID_POPULAR' | 'EXP_TREND_DOWN' | 'RANDOM_10';
 
+/** Mọi cách đánh sinh CÙNG số vé này mỗi kỳ để so sánh công bằng cùng chi phí (30 vé = 300.000đ/kỳ). */
+export const TICKETS_PER_STRATEGY = 30;
+
 export const STRATEGY_LABELS: Record<StrategyId, string> = {
-  WHEEL: 'Bao 10 số (10 vé)',
-  BALANCED: 'Hệ thống số cố định (15 vé)',
-  REVERSE_WHEEL_8: 'Bao ngược 8 số (4 vé)',
+  WHEEL: 'Bao 10 số (30 vé)',
+  BALANCED: 'Hệ thống số cố định (30 vé)',
+  REVERSE_WHEEL_8: 'Đánh ngược rổ 8 số (30 vé)',
   COMBINATORIAL_10: '10 quy luật (30 vé)',
-  AVOID_POPULAR: 'Tránh số phổ biến (10 vé)',
-  EXP_TREND_DOWN: 'Thử nghiệm: xu hướng giảm (10 vé)',
-  RANDOM_10: 'Đối chứng ngẫu nhiên (10 vé)',
+  AVOID_POPULAR: 'Tránh số phổ biến (30 vé)',
+  EXP_TREND_DOWN: 'Thử nghiệm: xu hướng giảm (30 vé)',
+  RANDOM_10: 'Đối chứng ngẫu nhiên (30 vé)',
 };
 
 /** Mô tả ngắn hiển thị trên web: nói rõ chiến lược làm gì và KHÔNG làm gì. */
 export const STRATEGY_NOTES: Record<Exclude<StrategyId, 'RANDOM_10'>, string> = {
-  WHEEL: 'Bao 10 số (4 nóng, 4 ấm, 2 lạnh) theo khuôn 10 vé. Khuôn bao chỉ phân phối số bạn đã chọn, không tăng xác suất trúng.',
+  WHEEL: 'Rổ 10 số (4 nóng, 4 ấm, 2 lạnh): 10 vé theo khuôn bao + 20 tổ hợp khác của chính rổ đó (ưu tiên phủ nhiều bộ 4 số). Khuôn bao chỉ phân phối số đã chọn, không tăng xác suất trúng.',
   BALANCED: 'Hệ thống SỐ CỐ ĐỊNH (41–45, đuôi 3/8, số nhỏ 1–19), không dựa trên dữ liệu kỳ quay. Đây là ý tưởng của người dùng, được theo dõi như một chiến lược.',
-  REVERSE_WHEEL_8: 'Loại 22 số xuất hiện nhiều nhất, lấy số ±1 ở nửa lạnh cùng 2 số neo, bao 4 vé. Không tăng xác suất trúng.',
+  REVERSE_WHEEL_8: 'Loại 22 số xuất hiện nhiều nhất, lấy số ±1 ở nửa lạnh + 2 số neo thành rổ 8 số: 4 vé gốc, bao hết rổ (28 vé), thêm số lạnh kế tiếp cho đủ 30 vé. Không tăng xác suất trúng.',
   COMBINATORIAL_10: 'Lọc 10 quy luật cân đối hình dạng rồi bao 30 vé. Backtest cho thấy bộ lọc không chọn trúng bộ thật hơn bộ ngẫu nhiên.',
   AVOID_POPULAR: 'Ưu tiên số lớn, tránh ngày sinh/số may mắn/dãy liền kề. KHÔNG tăng xác suất trúng, chỉ giảm khả năng phải chia Jackpot.',
-  EXP_TREND_DOWN: 'THỬ NGHIỆM: 10 số có tần suất 10 kỳ gần nhất thấp hơn 50 kỳ. Backtest 8 năm không khác ngẫu nhiên; chỉ theo dõi so với nhóm ngẫu nhiên.',
+  EXP_TREND_DOWN: 'THỬ NGHIỆM: rổ 10 số có tần suất 10 kỳ gần nhất thấp hơn 50 kỳ, sinh vé như Bao 10 số. Backtest 8 năm không khác ngẫu nhiên; chỉ theo dõi so với nhóm ngẫu nhiên.',
 };
 
 export type Draw = { date: string; numbers: number[] };
@@ -203,7 +206,7 @@ export const makeHealthCalculator = (lastDraw: number[], freq: Record<number, nu
 export type HealthFn = ReturnType<typeof makeHealthCalculator>;
 
 // ---------------------------------------------------------------------------
-// CHIẾN LƯỢC 1: Bao 10 số theo khuôn 10 vé
+// CHIẾN LƯỢC 1: Bao 10 số: khuôn 10 vé + mở rộng trong cùng rổ cho đủ TICKETS_PER_STRATEGY vé
 // ---------------------------------------------------------------------------
 const WHEEL_TEMPLATE = [
   [0, 1, 2, 3, 4, 5], [0, 1, 2, 6, 7, 8], [0, 1, 3, 4, 6, 9],
@@ -211,10 +214,63 @@ const WHEEL_TEMPLATE = [
   [0, 3, 5, 6, 7, 9], [1, 2, 4, 5, 8, 9], [3, 4, 6, 7, 8, 5], [0, 1, 2, 9, 4, 8],
 ];
 
-export const wheelStrategy = (pool: PoolItem[], health: HealthFn): TicketStats[] => {
+/** Mọi tổ hợp k phần tử của `nums` (giữ thứ tự đầu vào) */
+const combinations = (nums: number[], k: number): number[][] => {
+  const out: number[][] = [];
+  const go = (start: number, cur: number[]) => {
+    if (cur.length === k) { out.push([...cur]); return; }
+    for (let i = start; i <= nums.length - (k - cur.length); i++) { cur.push(nums[i]); go(i + 1, cur); cur.pop(); }
+  };
+  go(0, []);
+  return out;
+};
+
+const fourSubsets = (t: number[]): string[] => combinations(t, 4).map(s => s.join('-'));
+
+/**
+ * Mở rộng bộ vé lên đủ `target` vé, CHỈ dùng số trong rổ `pool` (giữ nguyên các vé `base` ở đầu).
+ * Nếu rổ không đủ tổ hợp thì nới rổ bằng các số trong `extra` theo thứ tự.
+ * Chọn tham lam: mỗi lần lấy tổ hợp phủ được nhiều bộ 4 số CHƯA có nhất => các vé ít trùng lặp nhau.
+ */
+export const extendFromPool = (base: number[][], pool: number[], extra: number[], target: number): number[][] => {
+  const out: number[][] = [];
+  const seen = new Set<string>();
+  const covered = new Set<string>();
+  const add = (t: number[]) => {
+    const s = [...t].sort((a, b) => a - b);
+    const key = s.join('-');
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(s);
+    fourSubsets(s).forEach(x => covered.add(x));
+  };
+  base.forEach(add);
+  const nums = [...new Set(pool)];
+  let ei = 0;
+  while (out.length < target) {
+    const cands = combinations([...nums].sort((a, b) => a - b), 6).filter(c => !seen.has(c.join('-')));
+    if (cands.length === 0) {
+      if (ei >= extra.length) break;
+      const n = extra[ei++];
+      if (!nums.includes(n)) nums.push(n);
+      continue;
+    }
+    let best = cands[0];
+    let bestScore = -1;
+    for (const c of cands) {
+      const score = fourSubsets(c).filter(x => !covered.has(x)).length;
+      if (score > bestScore) { best = c; bestScore = score; }
+    }
+    add(best);
+  }
+  return out.slice(0, target);
+};
+
+export const wheelStrategy = (pool: PoolItem[], health: HealthFn, count = TICKETS_PER_STRATEGY): TicketStats[] => {
   if (pool.length < 10) return [];
   const nums = pool.map(p => p.num);
-  return WHEEL_TEMPLATE.map(row => health(row.map(idx => nums[idx])));
+  const base = WHEEL_TEMPLATE.map(row => row.map(idx => nums[idx])); // 10 vé khuôn gốc ở đầu
+  return extendFromPool(base, nums, [], count).map(t => health(t));
 };
 
 // ---------------------------------------------------------------------------
@@ -244,7 +300,7 @@ const isBalancedValid = (nums: number[]) => {
   return hasAdj;
 };
 
-export const balancedStrategy = (health: HealthFn, rng: Rng, count = 15): TicketStats[] => {
+export const balancedStrategy = (health: HealthFn, rng: Rng, count = TICKETS_PER_STRATEGY): TicketStats[] => {
   const HEAD_4_POOL = [41, 42, 43, 45];
   const TAIL_3_8_PRIORITY = [28, 23, 13, 18];
   const TAIL_3_8_POOL = [3, 13, 23, 8, 18, 28, 38];
@@ -303,6 +359,7 @@ export const reverseWheel8Strategy = (
   pool: PoolItem[],
   health: HealthFn,
   rng: Rng,
+  count = TICKETS_PER_STRATEGY,
 ): TicketStats[] => {
   if (pool.length < 5) return [];
   const arr = sortByFrequency(freq);
@@ -333,18 +390,18 @@ export const reverseWheel8Strategy = (
 
   six.sort((a, b) => a - b);
   const [C, D, E, F, G, H] = six;
-  const tickets = [
+  const base = [
     [A, B, C, D, E, F],
     [A, B, C, D, G, H],
     [A, B, E, F, G, H],
     [C, D, E, F, G, H],
   ];
-  return tickets.map((t, i) => {
+  // 4 vé gốc -> bao hết rổ 8 số (28 vé) -> thêm số lạnh kế tiếp cho đủ số vé
+  const extra = candidates.filter(isAllowed);
+  return extendFromPool(base, [A, B, ...six], extra, count).map(t => {
     const h = health(t);
-    return {
-      ...h,
-      issues: [...h.issues, i === 3 ? 'Vé bảo lãnh (Không có Neo)' : `Chứa cặp Neo (${A}, ${B})`],
-    };
+    const anchored = t.includes(A) && t.includes(B);
+    return { ...h, issues: [...h.issues, anchored ? `Chứa cặp Neo (${A}, ${B})` : 'Vé bảo lãnh (Không có Neo)'] };
   });
 };
 
@@ -355,7 +412,7 @@ export const combinatorial10Strategy = (
   freq: Record<number, number>,
   lastDraw: number[],
   health: HealthFn,
-  targetTickets = 30,
+  targetTickets = TICKETS_PER_STRATEGY,
 ): TicketStats[] => {
   const strat = getTemperatureStratification(freq);
   const poolK = Array.from(new Set([
@@ -392,7 +449,7 @@ const popularityScore = (ticket: number[]): number => {
   return score;
 };
 
-export const avoidPopularStrategy = (health: HealthFn, rng: Rng, count = 10): TicketStats[] => {
+export const avoidPopularStrategy = (health: HealthFn, rng: Rng, count = TICKETS_PER_STRATEGY): TicketStats[] => {
   const nums = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1).filter(isAllowed);
   const seen = new Set<string>();
   const cands: { t: number[]; s: number }[] = [];
@@ -440,7 +497,7 @@ export const trendDownStrategy = (recentDraws: Draw[], health: HealthFn): Ticket
 // ---------------------------------------------------------------------------
 // NHÓM ĐỐI CHỨNG: vé ngẫu nhiên thuần tuý — để so sánh công bằng hiệu quả các chiến lược
 // ---------------------------------------------------------------------------
-export const randomControlStrategy = (health: HealthFn, rng: Rng, count = 10): TicketStats[] => {
+export const randomControlStrategy = (health: HealthFn, rng: Rng, count = TICKETS_PER_STRATEGY): TicketStats[] => {
   const all = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1).filter(isAllowed);
   const out: TicketStats[] = [];
   const seen = new Set<string>();

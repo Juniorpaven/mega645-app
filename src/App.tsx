@@ -10,6 +10,7 @@ import {
   parseDrawLine,
   STRATEGY_LABELS,
   STRATEGY_NOTES,
+  TICKETS_PER_STRATEGY,
   type StrategyId,
   type TicketStats,
 } from './strategies';
@@ -817,7 +818,7 @@ const Mega645AnalyzerV10 = () => {
                   }`}
                   title="Lọc 10 quy luật cân đối + bao thu gọn 30 vé (hai vé trùng nhau tối đa 3–4 số). Không tăng xác suất trúng."
                 >
-                  <Zap className="w-3 h-3" /> 10 Quy Luật (30 Vé)
+                  <Zap className="w-3 h-3" /> 10 Quy Luật
                 </button>
                 <button
                   onClick={() => setStrategyMode('AVOID_POPULAR')}
@@ -836,7 +837,7 @@ const Mega645AnalyzerV10 = () => {
               </div>
 
               <p className="flex-none px-3 py-1.5 text-[10px] leading-snug text-slate-500 bg-slate-900/60 border-b border-slate-800">
-                {STRATEGY_NOTES[strategyMode]}
+                <span className="font-bold text-slate-400">{TICKETS_PER_STRATEGY} vé/kỳ (mọi cách đánh cùng số vé, cùng chi phí) · </span>{STRATEGY_NOTES[strategyMode]}
               </p>
 
               <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin scrollbar-thumb-slate-700 relative">

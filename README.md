@@ -29,17 +29,17 @@ Mỗi kỳ: kết quả mới về → Apps Script đối soát vé của kỳ t
 | `tools/e2e/` | Chạy thử cả vòng lặp ở máy bằng bản giả lập Google Sheets. |
 | `apps-script/` | Mã nguồn Apps Script cho file Sheets. Xem [hướng dẫn cài](apps-script/README.md). |
 
-Các chiến lược được ghi vào sheet:
+Các chiến lược được ghi vào sheet (mỗi cách **30 vé/kỳ**, cùng chi phí, hằng số `TICKETS_PER_STRATEGY`):
 
 | Mã | Nội dung |
 |---|---|
 | `COMBINATORIAL_10` | 10 quy luật + bao thu gọn, 30 vé |
-| `BALANCED` | Hệ thống số cố định (41–45, đuôi 3/8, số nhỏ), 15 vé |
-| `WHEEL` | Bao 10 số, 10 vé |
+| `BALANCED` | Hệ thống số cố định (41–45, đuôi 3/8, số nhỏ), 30 vé |
+| `WHEEL` | Bao 10 số: khuôn 10 vé + 20 tổ hợp cùng rổ, 30 vé |
 | `REVERSE_WHEEL_8` | Bao ngược 8 số, 4 vé |
-| `AVOID_POPULAR` | Tránh số phổ biến, 10 vé. **Không tăng xác suất trúng**, chỉ giảm khả năng phải chia Jackpot |
-| `EXP_TREND_DOWN` | Thử nghiệm: xu hướng giảm 10/50 kỳ, 10 vé. Backtest 8 năm không khác ngẫu nhiên, chỉ để theo dõi so với nhóm đối chứng |
-| `RANDOM_10` | Đối chứng ngẫu nhiên, 10 vé |
+| `AVOID_POPULAR` | Tránh số phổ biến, 30 vé. **Không tăng xác suất trúng**, chỉ giảm khả năng phải chia Jackpot |
+| `EXP_TREND_DOWN` | Thử nghiệm: xu hướng giảm 10/50 kỳ, 30 vé. Backtest 8 năm không khác ngẫu nhiên, chỉ để theo dõi so với nhóm đối chứng |
+| `RANDOM_10` | Đối chứng ngẫu nhiên, 30 vé (giữ mã cũ để không đứt dữ liệu) |
 
 > Các số 11, 22, 33, 44 bị loại khỏi mọi bộ vé (`EXCLUDED_NUMBERS` trong `src/strategies.ts`), nhưng vẫn được tính trong thống kê tần suất.
 
