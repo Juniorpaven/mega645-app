@@ -12,6 +12,7 @@ class Range {
   clearContent() { this.setValues(Array.from({ length: this.nr }, () => Array(this.nc).fill(''))); return this; }
   createFilter() { this.sh.filter = { remove: () => { this.sh.filter = null; } }; return this.sh.filter; }
 }
+Range.prototype.clearFormat = function () { return this; };
 for (const m of ['setNumberFormat', 'setFontWeight', 'setBackground', 'setFontColor', 'setWrap', 'setFontStyle']) Range.prototype[m] = function () { return this; };
 class Sheet {
   constructor(name, maxRows = 1000) { this.name = name; this.g = []; this.maxRows = maxRows; this.maxCols = 26; this.filter = null; this.hidden = false; }
@@ -20,6 +21,7 @@ class Sheet {
   getLastRow() { for (let i = this.g.length - 1; i >= 0; i--) if ((this.g[i] || []).some(v => v !== '' && v !== undefined && v !== null)) return i + 1; return 0; }
   getLastColumn() { let m = 0; this.g.forEach(r => (r || []).forEach((v, j) => { if (v !== '' && v !== undefined) m = Math.max(m, j + 1); })); return m; }
   getMaxRows() { return this.maxRows; }
+  getMaxColumns() { return this.maxCols; }
   insertRowsAfter(after, n) { this.maxRows += n; }
   clear() { this.g = []; return this; }
   setFrozenRows() {} setColumnWidth() {} setConditionalFormatRules() {} hideSheet() { this.hidden = true; return this; }
