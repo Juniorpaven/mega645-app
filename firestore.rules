@@ -5,7 +5,8 @@ service cloud.firestore {
     match /mega645/data {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null
-        && request.resource.data.keys().hasOnly(['rawData', 'currentDay', 'lockedMatrix'])
+        && request.resource.data.keys().hasOnly(['rawData', 'currentDay', 'lockedMatrix', 'lockedUpdatedAt'])
+        && (!('lockedUpdatedAt' in request.resource.data) || request.resource.data.lockedUpdatedAt is number)
         && request.resource.data.currentDay is int
         && request.resource.data.currentDay >= 1
         && request.resource.data.currentDay <= 7
