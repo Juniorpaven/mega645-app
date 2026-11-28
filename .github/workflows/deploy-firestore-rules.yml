@@ -1,0 +1,43 @@
+# Xuất bản firestore.rules (và firestore.indexes.json) lên Firebase.
+# Chạy tay (Actions → Run workflow) hoặc tự chạy khi file rules đổi trên main.
+# Dùng lại khoá service account đã có sẵn để deploy Hosting: secret FIREBASE_SERVICE_ACCOUNT_MEGA645_APP.
+name: Xuất bản Firestore rules
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - firestore.rules
+      - firestore.indexes.json
+      - firebase.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-firestore-rules
+  cancel-in-progress: false
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Ghi khoá service account ra file tạm
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MEGA645_APP }}
+        run: |
+          umask 077
+          printf '%s' "$SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
+      - name: Xuất bản Firestore rules
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
+        run: npx --yes firebase-tools@15.36.0 deploy --only firestore --project mega645-app --non-interactive
+      - name: Xoá khoá tạm
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json"
