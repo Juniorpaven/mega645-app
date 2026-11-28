@@ -42,12 +42,12 @@ const CFG = {
   SOURCE_VIETLOTT: 'https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/645',
   STRATEGIES: {
     COMBINATORIAL_10: '10 quy luật + bao thu gọn (30 vé)',
-    BALANCED: 'Hệ thống số cố định: đầu 4 / đuôi 3-8 / số nhỏ (15 vé)',
-    WHEEL: 'Bao 10 số khuôn 10 vé',
-    REVERSE_WHEEL_8: 'Bao ngược 8 số (4 vé)',
-    AVOID_POPULAR: 'Tránh số phổ biến (10 vé) — chỉ giảm khả năng chia Jackpot',
-    EXP_TREND_DOWN: 'THỬ NGHIỆM: xu hướng giảm 10/50 kỳ (10 vé)',
-    RANDOM_10: 'ĐỐI CHỨNG: ngẫu nhiên (10 vé)',
+    BALANCED: 'Hệ thống số cố định: đầu 4 / đuôi 3-8 / số nhỏ (30 vé)',
+    WHEEL: 'Bao 10 số: khuôn 10 vé + 20 tổ hợp cùng rổ (30 vé)',
+    REVERSE_WHEEL_8: 'Đánh ngược rổ 8 số: bao hết rổ + số lạnh kế tiếp (30 vé)',
+    AVOID_POPULAR: 'Tránh số phổ biến (30 vé) — chỉ giảm khả năng chia Jackpot',
+    EXP_TREND_DOWN: 'THỬ NGHIỆM: xu hướng giảm 10/50 kỳ (30 vé)',
+    RANDOM_10: 'ĐỐI CHỨNG: ngẫu nhiên (30 vé)',
     LEGACY_30: 'Log cũ trước khi nâng cấp (30 vé)',
   },
 };

@@ -71,16 +71,16 @@ Workflow có lịch chỉ chạy từ nhánh `main`. Với repo công khai, GitH
 
 ## 6 sheet đối soát riêng (DS_*)
 
-Mỗi cách đánh của luồng động có một sheet riêng. Nhóm đối chứng `RANDOM_10` dùng làm mốc so sánh trong từng sheet.
+Mỗi cách đánh của luồng động có một sheet riêng. Từ 28/11/2026, **mọi cách đánh đều sinh 30 vé/kỳ** (cùng chi phí 300.000đ) để so sánh công bằng; kỳ đầu tiên (đối soát 29/11) vẫn là số vé cũ vì dự đoán đã ghi trước khi đổi. Nhóm đối chứng `RANDOM_10` dùng làm mốc so sánh trong từng sheet.
 
 | Sheet | Cách đánh |
 |---|---|
 | `DS_10_QUY_LUAT` | 10 quy luật + bao thu gọn (30 vé) |
-| `DS_SO_CO_DINH` | Hệ thống số cố định (15 vé) |
-| `DS_BAO_10_SO` | Bao 10 số (10 vé) |
-| `DS_DANH_NGUOC` | Bao ngược 8 số (4 vé) |
-| `DS_TRANH_PHO_BIEN` | Tránh số phổ biến (10 vé) |
-| `DS_THU_NGHIEM` | Thử nghiệm: xu hướng giảm (10 vé) |
+| `DS_SO_CO_DINH` | Hệ thống số cố định (30 vé) |
+| `DS_BAO_10_SO` | Bao 10 số (30 vé) |
+| `DS_DANH_NGUOC` | Đánh ngược rổ 8 số (30 vé) |
+| `DS_TRANH_PHO_BIEN` | Tránh số phổ biến (30 vé) |
+| `DS_THU_NGHIEM` | Thử nghiệm: xu hướng giảm (30 vé) |
 
 Mỗi sheet gồm:
 - **Tóm tắt** (dòng 5–7):
