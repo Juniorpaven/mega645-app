@@ -25,6 +25,7 @@ class Sheet {
   insertRowsAfter(after, n) { this.maxRows += n; }
   clear() { this.g = []; return this; }
   setFrozenRows() {} setColumnWidth() {} setConditionalFormatRules() {} hideSheet() { this.hidden = true; return this; }
+  getCharts() { return this.charts || []; } removeChart() {} insertChart(c) { (this.charts = this.charts || []).push(c); } newChart() { return chain(); } setTabColor() { return this; }
   getFilter() { return this.filter; }
   copyTo(ss) { const s = new Sheet('Copy of ' + this.name, this.maxRows); s.g = JSON.parse(JSON.stringify(this.g)); ss.sheets.push(s); return s; }
 }
@@ -33,7 +34,7 @@ const fmtParts = (d) => { const o = {}; new Intl.DateTimeFormat('en-GB', { timeZ
 const Utilities = { formatDate(d, tz, f) { const p = fmtParts(d); const u = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday];
   return f.replace('yyyy', p.year).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace(/^u$/, String(u)).replace(/^H$/, String(Number(p.hour))); } };
 let FETCH = {};
-const ctx = { console, ss, Sheet,
+const ctx = { console, ss, Sheet, Charts: { ChartType: { LINE: 'LINE' } },
   SpreadsheetApp: { getActiveSpreadsheet: () => ss, getUi: () => { throw new Error('no ui'); }, newConditionalFormatRule: () => chain() },
   Utilities, PropertiesService: { getScriptProperties: () => ({ getProperty: k => ctx.PROPS[k] || null }) }, PROPS: {},
   LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },

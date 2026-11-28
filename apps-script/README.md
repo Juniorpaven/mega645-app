@@ -44,6 +44,8 @@ Sau khi cài, menu **🎯 Mega 6/45** xuất hiện trong Sheets với 3 mục: 
 - `GET ?action=draws&limit=60`: trả về `{status:"SUCCESS", data:[{date:"yyyy-mm-dd", numbers:[..6], id}]}`, mới nhất đứng đầu.
 - `GET ?action=summary`: trả về tóm tắt hiệu quả 30 kỳ theo chiến lược, dạng JSON.
 - `POST {action:"LOG_PREDICTIONS", basedOnDate, strategies:{TEN_CHIEN_LUOC:[[6 số], ...]}, token}`
+- `GET ?action=overview`: tổng quan 6 cách đánh (theo dõi thật và kiểm tra lịch sử).
+- `POST {action:"LOG_BACKTEST", window, codeVersion, rows:[{target, result, strategy, tickets, hits:[7]}], token}`: ghi kết quả kiểm tra lịch sử (do `tools/backtest.ts` gửi).
 - `POST {action:"SYNC", token}`: cào kết quả ngay và đối soát (dùng cho job tự động).
 - `POST {action:"ADD_DRAW_RESULT", date, numbers, token}`: dùng cho kỳ nhập tay. Nguồn tự động sẽ ghi đè nếu số chính thức khác.
 - Script vẫn nhận payload cũ `{action:"LOG_PREDICTIONS", targetDate:"Dự đoán sau kỳ X", tickets}`, nên bản app cũ vẫn chạy được.
@@ -66,6 +68,34 @@ Cài đặt cho job tự động (GitHub → Settings → Secrets and variables 
 
 Chạy thử ngay: tab **Actions → Tự động cập nhật kết quả và sinh dự đoán → Run workflow**.
 Workflow có lịch chỉ chạy từ nhánh `main`. Với repo công khai, GitHub tự tắt workflow có lịch sau 60 ngày repo không có hoạt động: lúc đó bấm **Enable workflow**.
+
+## 6 sheet đối soát riêng (DS_*)
+
+Mỗi cách đánh của luồng động có một sheet riêng. Nhóm đối chứng `RANDOM_10` dùng làm mốc so sánh trong từng sheet.
+
+| Sheet | Cách đánh |
+|---|---|
+| `DS_10_QUY_LUAT` | 10 quy luật + bao thu gọn (30 vé) |
+| `DS_SO_CO_DINH` | Hệ thống số cố định (15 vé) |
+| `DS_BAO_10_SO` | Bao 10 số (10 vé) |
+| `DS_DANH_NGUOC` | Bao ngược 8 số (4 vé) |
+| `DS_TRANH_PHO_BIEN` | Tránh số phổ biến (10 vé) |
+| `DS_THU_NGHIEM` | Thử nghiệm: xu hướng giảm (10 vé) |
+
+Mỗi sheet gồm:
+- **Tóm tắt** (dòng 5–7):
+  - **A. Theo dõi thật**: dùng vé job tự động sinh trước mỗi kỳ.
+  - **B. Kiểm tra lịch sử**: chạy lại đúng thuật toán hiện tại trên N kỳ quá khứ, mỗi kỳ chỉ dùng dữ liệu trước kỳ đó.
+  - **Lý thuyết**: mốc của một vé ngẫu nhiên.
+  - Cột "Đang đi đúng hướng?" chỉ kết luận khi có từ 100 kỳ trở lên và |z| ≥ 2,64 khi so cặp với nhóm ngẫu nhiên cùng kỳ (đã hiệu chỉnh cho 6 cách đánh).
+- **Bảng từng kỳ** cho A và B: số vé trùng 0 đến 6 số, trung bình số trùng, nhóm ngẫu nhiên cùng kỳ, lãi/lỗ kỳ và lũy kế, trung bình lũy kế.
+- **Biểu đồ** trung bình số trùng/vé lũy kế, so với nhóm ngẫu nhiên và mốc 0,8.
+
+Phần B có dữ liệu sau khi chạy workflow **Actions → "Kiểm tra lịch sử các cách đánh" → Run workflow** (mặc định 300 kỳ). Kết quả lưu ở sheet `BACKTEST_DU_LIEU`. Workflow tự chạy lại khi thuật toán thay đổi trên `main`. Phần A tự cập nhật mỗi lần có kết quả mới.
+
+Với `EXP_TREND_DOWN`, cấu hình được chọn trên chính dữ liệu lịch sử, nên phần B **không dùng để kết luận**. Chỉ phần A (sau ngày chốt 26/11/2026) mới có giá trị.
+
+Web: nút **Báo cáo** hiện bảng tổng quan 6 cách đánh, lấy từ `GET ?action=overview`.
 
 ## Cách đọc báo cáo
 

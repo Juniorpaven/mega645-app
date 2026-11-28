@@ -13,7 +13,7 @@ import {
   type StrategyId,
   type TicketStats,
 } from './strategies';
-import { fetchDraws, addDrawResult, fetchSummary, type SummaryRow } from './sheetsApi';
+import { fetchDraws, addDrawResult, fetchSummary, fetchOverview, type SummaryRow, type Overview } from './sheetsApi';
 import { FrequencyHeatmap, HealthBadge, TicketRowV10, LineItem } from './components';
 import { parseRemote, reconcile, type SyncState } from './syncState';
 
@@ -59,6 +59,7 @@ const Mega645AnalyzerV10 = () => {
   const [showReport, setShowReport] = useState(false);
   const [summary, setSummary] = useState<SummaryRow[] | null>(null);
   const [summaryError, setSummaryError] = useState(false);
+  const [overview, setOverview] = useState<Overview | null>(null);
   const [activeHeatmap, setActiveHeatmap] = useState<'CURRENT' | 'PREVIOUS' | null>(null);
   const [insightNumber, setInsightNumber] = useState<NumberInsight | null>(null);
   const [strategyMode, setStrategyMode] = useState<Exclude<StrategyId, 'RANDOM_10'>>('COMBINATORIAL_10');
@@ -129,6 +130,7 @@ const Mega645AnalyzerV10 = () => {
     setShowReport(true);
     setSummaryError(false);
     fetchSummary().then(setSummary).catch(() => setSummaryError(true));
+    fetchOverview().then(setOverview).catch(() => setOverview(null));
   };
 
   useEffect(() => {
@@ -876,6 +878,45 @@ const Mega645AnalyzerV10 = () => {
               </div>
               <button onClick={() => setShowReport(false)} className="p-2 bg-slate-800 rounded-full hover:bg-slate-700 text-slate-400"><X className="w-4 h-4" /></button>
             </div>
+            {overview && (
+              <div className="mb-5">
+                <h4 className="text-sm font-bold text-sky-300 mb-1">6 cách đánh: đang đi đúng hướng không?</h4>
+                <p className="text-[11px] text-slate-400 mb-2">
+                  So từng kỳ với nhóm ngẫu nhiên cùng kỳ. "Thật" = vé sinh trước kỳ quay rồi đối soát; "Lịch sử" = chạy lại thuật toán trên {overview.strategies[0]?.backtest.draws ?? 0} kỳ quá khứ, mỗi kỳ chỉ dùng dữ liệu trước nó.
+                  Chi tiết từng kỳ + biểu đồ ở các sheet DS_* trong Google Sheets.
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs font-mono">
+                    <thead>
+                      <tr className="text-slate-400 text-left border-b border-slate-700">
+                        <th className="py-1 pr-3">Cách đánh</th>
+                        <th className="pr-3 text-right">Thật: kỳ</th><th className="pr-3 text-right">TB trùng</th>
+                        <th className="pr-3 text-right">Lịch sử: kỳ</th><th className="pr-3 text-right">TB trùng</th>
+                        <th className="pr-3 text-right">Ngẫu nhiên</th><th className="pr-3 text-right">z</th>
+                        <th className="pr-3 text-right">3/4/5/6 số</th><th>Đánh giá (lịch sử)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {overview.strategies.map(s => {
+                        const f = (v: number | '', d = 3) => (v === '' ? '—' : v.toFixed(d));
+                        const z = s.backtest.z;
+                        return (
+                          <tr key={s.strategy} className="border-b border-slate-800 text-slate-200">
+                            <td className="py-1 pr-3">{STRATEGY_LABELS[s.strategy as StrategyId] ?? s.strategy}</td>
+                            <td className="pr-3 text-right">{s.forward.draws}</td><td className="pr-3 text-right">{f(s.forward.avgMatches)}</td>
+                            <td className="pr-3 text-right">{s.backtest.draws}</td><td className="pr-3 text-right">{f(s.backtest.avgMatches)}</td>
+                            <td className="pr-3 text-right">{f(s.backtest.randomAvg)}</td>
+                            <td className={`pr-3 text-right ${z !== '' && z >= 2 ? 'text-emerald-400' : z !== '' && z <= -2 ? 'text-red-400' : ''}`}>{f(z, 2)}</td>
+                            <td className="pr-3 text-right">{[3, 4, 5, 6].map(k => s.backtest.hits?.[k] ?? 0).join('/')}</td>
+                            <td className="text-slate-400">{s.backtest.verdict}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
             {summaryError && <p className="text-amber-400 text-sm">Chưa tải được báo cáo (kiểm tra Apps Script đã triển khai bản mới chưa).</p>}
             {!summary && !summaryError && <p className="text-slate-400 text-sm">Đang tải…</p>}
             {summary && summary.length === 0 && <p className="text-slate-400 text-sm">Chưa có dự đoán nào được đối soát.</p>}

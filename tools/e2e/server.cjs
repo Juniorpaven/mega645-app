@@ -12,6 +12,13 @@ ctx.setupMega();
 const srv = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/advance') { upto++; feed(); res.end(String(all[upto - 1][0])); return; }
+  if (u.pathname === '/sheet') {
+    const sh = ctx.ss.getSheetByName(u.searchParams.get('name'));
+    const fmt = v => v instanceof Date ? v.toISOString().slice(0, 10) : (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(sh ? { rows: sh.g.map(r => (r || []).map(fmt)), charts: (sh.charts || []).length } : null));
+    return;
+  }
   if (u.pathname === '/dump') {
     const rep = ctx.ss.getSheetByName('DOI_SOAT_CUON_CHIEU'), log = ctx.ss.getSheetByName('DU_DOAN_LOG');
     const fmt = v => v instanceof Date ? v.toISOString().slice(0, 10) : (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);

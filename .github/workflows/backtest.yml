@@ -1,0 +1,41 @@
+# Kiểm tra lịch sử (walk-forward) cho 6 cách đánh + nhóm đối chứng, ghi lên Google Sheets
+# để dựng 6 sheet đối soát riêng (DS_*). Chạy tay, hoặc tự chạy khi thuật toán thay đổi trên main.
+name: Kiểm tra lịch sử các cách đánh
+
+on:
+  workflow_dispatch:
+    inputs:
+      draws:
+        description: 'Số kỳ gần nhất cần kiểm tra'
+        required: false
+        default: '300'
+  push:
+    branches: [main]
+    paths:
+      - src/strategies.ts
+      - src/Mega645FilterEngine.ts
+      - src/backtest.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backtest
+  cancel-in-progress: true
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run backtest
+        env:
+          SCRIPT_URL: ${{ secrets.SCRIPT_URL }}
+          SHEETS_TOKEN: ${{ secrets.SHEETS_TOKEN }}
+          BACKTEST_DRAWS: ${{ github.event.inputs.draws || '300' }}

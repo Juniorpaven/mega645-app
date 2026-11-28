@@ -58,3 +58,28 @@ export const fetchSummary = async (): Promise<SummaryRow[]> => {
   if (json.status !== 'SUCCESS' || !Array.isArray(json.data)) throw new Error(json.message || 'Phản hồi không hợp lệ');
   return json.data as SummaryRow[];
 };
+
+export type OverviewPart = {
+  draws: number;
+  tickets: number;
+  avgMatches: number | '';
+  randomAvg: number | '';
+  diff: number | '';
+  z: number | '';
+  hits: Record<number, number>;
+  roi: number | '';
+  verdict: string;
+};
+
+export type Overview = {
+  backtestVersion: string;
+  strategies: { strategy: string; forward: OverviewPart; backtest: OverviewPart }[];
+};
+
+/** Tổng quan 6 cách đánh: theo dõi thật + kiểm tra lịch sử (Apps Script tính, cùng số liệu với các sheet DS_*). */
+export const fetchOverview = async (): Promise<Overview> => {
+  const res = await fetch(`${GOOGLE_SCRIPT_URL}?action=overview`);
+  const json = await res.json();
+  if (json.status !== 'SUCCESS' || !json.data) throw new Error(json.message || 'Phản hồi không hợp lệ');
+  return json.data as Overview;
+};
