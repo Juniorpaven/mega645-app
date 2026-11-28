@@ -10,7 +10,8 @@ import {
   frequencyOf,
   parseDraws,
 } from './strategies';
-import { validateTicket10Rules, generateAbbreviatedWheel } from './Mega645FilterEngine';
+import { validateTicket10Rules, generateAbbreviatedWheel, MAX_WHEEL_POOL } from './Mega645FilterEngine';
+import { STRATEGY_NOTES, STRATEGY_LABELS } from './strategies';
 
 // 40 kỳ thật (DATA_MEGA, mới nhất đứng đầu)
 const LINES = `2026-11-18 06 18 20 27 29 32
@@ -168,5 +169,26 @@ describe('rng', () => {
     const a = createRng('x');
     const b = createRng('x');
     expect([a(), a(), a()]).toEqual([b(), b(), b()]);
+  });
+});
+
+describe('an toàn dữ liệu & mô tả', () => {
+  it('không còn dữ liệu mẫu: không có dữ liệu thì không có vé', () => {
+    const r = analyze(['']);
+    Object.values(r.strategies).forEach(tickets => expect(tickets).toEqual([]));
+    expect(r.pool).toEqual([]);
+  });
+
+  it('bao thu gọn từ chối rổ quá lớn (tránh cắt lệch về số nhỏ)', () => {
+    const pool = Array.from({ length: MAX_WHEEL_POOL + 1 }, (_, i) => i + 1);
+    expect(() => generateAbbreviatedWheel(pool, 30)).toThrow();
+  });
+
+  it('mọi chiến lược đều có mô tả và nhãn; BALANCED gọi là số cố định', () => {
+    Object.keys(STRATEGY_NOTES).forEach(id => {
+      expect(STRATEGY_NOTES[id as keyof typeof STRATEGY_NOTES].length).toBeGreaterThan(20);
+      expect(STRATEGY_LABELS[id as keyof typeof STRATEGY_LABELS]).toBeTruthy();
+    });
+    expect(STRATEGY_LABELS.BALANCED).toContain('số cố định');
   });
 });

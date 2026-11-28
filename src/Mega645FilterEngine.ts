@@ -167,6 +167,8 @@ export const validateTicket10Rules = (
   };
 };
 
+export const MAX_WHEEL_POOL = 18;
+
 // 3. Thuật toán Bao thu gọn nén dàn vé (Abbreviated Wheeling System)
 export const generateAbbreviatedWheel = (
   poolNumbers: number[],
@@ -175,6 +177,10 @@ export const generateAbbreviatedWheel = (
   stratification?: TemperatureStratification
 ): { numbers: number[]; score: number; issues: string[] }[] => {
   if (poolNumbers.length < 6) return [];
+  // C(19,6) = 27.132 > giới hạn 25.000 bên dưới: việc cắt theo thứ tự từ điển sẽ thiên lệch về số nhỏ.
+  if (poolNumbers.length > MAX_WHEEL_POOL) {
+    throw new Error(`Rổ tối đa ${MAX_WHEEL_POOL} số (nhận ${poolNumbers.length})`);
+  }
 
   const combinations: number[][] = [];
   const k = poolNumbers.length;
@@ -211,10 +217,10 @@ export const generateAbbreviatedWheel = (
     .filter(item => item.score >= 60)
     .sort((a, b) => b.score - a.score);
 
-  // Phủ khoảng cách Hamming để tối ưu diện tích bắt giải
+  // Đa dạng hoá: giới hạn số số CHUNG giữa hai vé (không phải khoảng cách Hamming), để các vé ít trùng nhau
   const selectedTickets: typeof scoredCombinations = [];
 
-  // Vòng 1: Quét với khoảng cách Hamming gắt (trùng tối đa 3 số)
+  // Vòng 1: hai vé trùng tối đa 3 số
   for (const candidate of scoredCombinations) {
     if (selectedTickets.length >= targetTicketsCount) break;
 

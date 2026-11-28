@@ -37,9 +37,24 @@ const post = async (payload: Record<string, unknown>) => {
 export const addDrawResult = (date: string, numbers: number[]) =>
   post({ action: 'ADD_DRAW_RESULT', date, numbers });
 
-/**
- * Ghi các bộ vé dự đoán cho kỳ KẾ TIẾP sau `basedOnDate`.
- * Server tự chống trùng theo (basedOnDate, chiến lược) nên gọi lại nhiều lần / nhiều thiết bị vẫn an toàn.
- */
-export const logPredictions = (basedOnDate: string, strategies: Record<string, number[][]>) =>
-  post({ action: 'LOG_PREDICTIONS', basedOnDate, strategies });
+export type SummaryRow = {
+  strategy: string;
+  draws: number;
+  tickets: number;
+  cost: number;
+  prize: number;
+  roi: number;
+  avgMatches: number;
+  lift: number;
+  z: number | '';
+  verdict: string;
+  hits?: Record<number, number>; // số vé trùng 3/4/5/6 số
+};
+
+/** Báo cáo đối soát 30 kỳ gần nhất theo chiến lược (do Apps Script tính). */
+export const fetchSummary = async (): Promise<SummaryRow[]> => {
+  const res = await fetch(`${GOOGLE_SCRIPT_URL}?action=summary`);
+  const json = await res.json();
+  if (json.status !== 'SUCCESS' || !Array.isArray(json.data)) throw new Error(json.message || 'Phản hồi không hợp lệ');
+  return json.data as SummaryRow[];
+};
